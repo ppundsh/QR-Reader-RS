@@ -21,17 +21,17 @@
 
 ## 下載
 
-到 [Releases](https://github.com/ppundsh/QR-Reader-RS/releases) 下載 `qr-reader-<版本>-windows-x64.exe`，免安裝的單一執行檔。每個版本另附：
+到 [Releases](https://github.com/ppundsh/QR-Reader-RS/releases) 下載 `qr-reader-rs-<版本>-windows-x64.exe`，免安裝的單一執行檔。每個版本另附：
 
 - `SHA256SUMS.txt` 與 **`SHA256SUMS.txt.asc`**：維護者用 YubiKey（OpenPGP）簽署的校驗碼
-- `qr-reader-<版本>-source.zip`：對應的原始碼（GPL-3.0）
+- `qr-reader-rs-<版本>-source.zip`：對應的原始碼（GPL-3.0）
 - CycloneDX SBOM、第三方授權聲明 `THIRD-PARTY-LICENSES.txt`，以及 GitHub 建置來源證明（provenance attestation）
 
 ```powershell
 Invoke-WebRequest https://github.com/ppundsh.gpg -OutFile owner.gpg; gpg --import owner.gpg
 gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt                               # 校驗碼是維護者核准的
-Get-FileHash .\qr-reader-<版本>-windows-x64.exe -Algorithm SHA256            # 與 SHA256SUMS.txt 比對
-gh attestation verify .\qr-reader-<版本>-windows-x64.exe -R ppundsh/QR-Reader-RS   # 由本 repo 的 Actions 建置
+Get-FileHash .\qr-reader-rs-<版本>-windows-x64.exe -Algorithm SHA256            # 與 SHA256SUMS.txt 比對
+gh attestation verify .\qr-reader-rs-<版本>-windows-x64.exe -R ppundsh/QR-Reader-RS   # 由本 repo 的 Actions 建置
 ```
 
 程式完全離線、沒有自動更新，新版本請到 Releases 查看。
@@ -86,7 +86,7 @@ gh attestation verify .\qr-reader-<版本>-windows-x64.exe -R ppundsh/QR-Reader-
 2. 沒有 `.cargo\config.toml` 時由 `cargo-config.toml` 建立（Control Flow Guard、靜態 CRT）
 3. 由 `cargo tree` 重新產生 SBOM：`sbom.tsv`（嵌入程式、顯示在說明面板）與 `sbom.cdx.json`（CycloneDX 1.5，給弱點掃描工具用）；並由 `cargo metadata` 收集所有編進 exe 的元件（含 Rust 標準函式庫）授權全文，產生 `THIRD-PARTY-LICENSES.txt`（同樣嵌入程式）。沒有變動就不改寫
 4. `cargo test`（含 SBOM 與 `Cargo.lock` 一致性檢查），再 `cargo build --release`
-5. 複製到 `dist\qr-reader.exe` 並顯示 SHA-256，完整紀錄寫入 `checks.log`
+5. 複製到 `dist\qr-reader-rs.exe` 並顯示 SHA-256，完整紀錄寫入 `checks.log`
 
 | 參數 | |
 |---|---|

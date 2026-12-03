@@ -75,12 +75,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path out | Out-Null
-          Copy-Item dist/qr-reader.exe "out/qr-reader-$env:VERSION-windows-x64.exe"
-          Copy-Item sbom.cdx.json "out/qr-reader-$env:VERSION-sbom.cdx.json"
+          Copy-Item dist/qr-reader-rs.exe "out/qr-reader-rs-$env:VERSION-windows-x64.exe"
+          Copy-Item sbom.cdx.json "out/qr-reader-rs-$env:VERSION-sbom.cdx.json"
           Copy-Item THIRD-PARTY-LICENSES.txt out/THIRD-PARTY-LICENSES.txt
           Copy-Item LICENSE out/LICENSE.txt
           # GPL-3.0: the corresponding source travels with every binary release
-          git archive --format=zip --prefix="QR-Reader-RS-$env:VERSION/" --output="out/qr-reader-$env:VERSION-source.zip" HEAD
+          git archive --format=zip --prefix="QR-Reader-RS-$env:VERSION/" --output="out/qr-reader-rs-$env:VERSION-source.zip" HEAD
           Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
             "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
           } | Set-Content out/SHA256SUMS.txt -Encoding ascii
@@ -89,12 +89,12 @@ jobs:
       - name: Build provenance attestation
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
-          subject-path: out/qr-reader-*-windows-x64.exe
+          subject-path: out/qr-reader-rs-*-windows-x64.exe
 
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: qr-reader-${{ env.VERSION }}
+          name: qr-reader-rs-${{ env.VERSION }}
           path: out/*
 
       # The draft is invisible to users until scripts/approve-release.ps1 signs and publishes it.
@@ -110,8 +110,8 @@ jobs:
           $notes = @"
           ## Download / 下載
 
-          ``qr-reader-$env:VERSION-windows-x64.exe`` – portable, no installer. Windows 10 1809+ (frosted UI and capture exclusion: Windows 10 2004+).
-          免安裝單一執行檔。原始碼（GPL-3.0-or-later）：``qr-reader-$env:VERSION-source.zip``
+          ``qr-reader-rs-$env:VERSION-windows-x64.exe`` – portable, no installer. Windows 10 1809+ (frosted UI and capture exclusion: Windows 10 2004+).
+          免安裝單一執行檔。原始碼（GPL-3.0-or-later）：``qr-reader-rs-$env:VERSION-source.zip``
 
           ## Verify / 驗證
 
@@ -120,12 +120,12 @@ jobs:
           Invoke-WebRequest https://github.com/$owner.gpg -OutFile owner.gpg; gpg --import owner.gpg
           gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
           # 2. the file matches the signed checksum
-          Get-FileHash .\qr-reader-$env:VERSION-windows-x64.exe -Algorithm SHA256
+          Get-FileHash .\qr-reader-rs-$env:VERSION-windows-x64.exe -Algorithm SHA256
           # 3. built by this repository's GitHub Actions
-          gh attestation verify .\qr-reader-$env:VERSION-windows-x64.exe -R $repo
+          gh attestation verify .\qr-reader-rs-$env:VERSION-windows-x64.exe -R $repo
           ``````
 
-          License / 授權: GPL-3.0-or-later (``LICENSE.txt``) · SBOM (CycloneDX 1.5): ``qr-reader-$env:VERSION-sbom.cdx.json`` · Third-party notices / 第三方授權聲明: ``THIRD-PARTY-LICENSES.txt``
+          License / 授權: GPL-3.0-or-later (``LICENSE.txt``) · SBOM (CycloneDX 1.5): ``qr-reader-rs-$env:VERSION-sbom.cdx.json`` · Third-party notices / 第三方授權聲明: ``THIRD-PARTY-LICENSES.txt``
           "@
           Set-Content notes.md $notes -Encoding utf8
           $files = (Get-ChildItem out -File).FullName
