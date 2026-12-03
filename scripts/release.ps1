@@ -46,6 +46,18 @@ function Run([string]$cmd, [switch]$IgnoreError) {
     return ($code -eq 0)
 }
 
+# Signing step (YubiKey): on failure (PIN prompt missed, touch timeout) let the user retry
+# instead of aborting half-way through the release.
+function RunSigned([string]$cmd) {
+    while ($true) {
+        Write-Host '    >>> YubiKey: enter the PIN if asked, touch the key when it blinks <<<' -ForegroundColor Yellow
+        if (Run $cmd -IgnoreError) { return }
+        Write-Host '    Signing failed (PIN window behind other windows? touch timed out?).' -ForegroundColor Yellow
+        $a = Read-Host '    Press Enter to retry, or type q to abort'
+        if ($a -eq 'q') { Fail "aborted: $cmd" }
+    }
+}
+
 $cargoToml = Join-Path $Root 'Cargo.toml'
 $lines = [IO.File]::ReadAllText($cargoToml) -split "`n"
 
@@ -84,6 +96,12 @@ if (-not $signingKey) { Fail 'commit/tag signing is not set up – run scripts\s
 cmd /d /c "git rev-parse --is-inside-work-tree >nul 2>&1"
 if ($LASTEXITCODE -ne 0) { Fail 'not a git repository (git init + add the GitHub remote first)' }
 
+# signing pre-flight before the (long) build: unlocks the card PIN while you are watching
+$gpg = ((cmd /d /c "git config gpg.program") -join '').Trim()
+if (-not $gpg) { $gpg = 'gpg' }
+Write-Host '==> Signing pre-flight' -ForegroundColor Cyan
+RunSigned "echo release-preflight| `"$gpg`" --local-user $signingKey --clearsign >nul"
+
 # 0. working tree: the release commit must contain only the version bump (same rule as cbxshell-rs)
 $dirty = (cmd /d /c "git status --porcelain --untracked-files=no") -join "`n"
 if ($dirty) {
@@ -121,12 +139,11 @@ if (-not $SkipBuild) {
 Run 'git add Cargo.toml Cargo.lock sbom.tsv sbom.cdx.json THIRD-PARTY-LICENSES.txt' | Out-Null
 cmd /d /c "git diff --cached --quiet"
 if ($LASTEXITCODE -ne 0) {
-    Run "git commit -S -m `"chore(release): $tag`"" | Out-Null
+    RunSigned "git commit -S -m `"chore(release): $tag`""
 } else {
     Write-Host '    Nothing to commit (version unchanged), tagging HEAD' -ForegroundColor DarkGray
 }
-Write-Host '    Signing the tag with the YubiKey (OpenPGP PIN / touch)...' -ForegroundColor Yellow
-Run "git tag -s $tag -m `"Release $tag`"" | Out-Null
+RunSigned "git tag -s $tag -m `"Release $tag`""
 Run "git verify-tag $tag" | Out-Null
 
 # 5. push
