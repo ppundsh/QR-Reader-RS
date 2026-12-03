@@ -78,6 +78,7 @@ jobs:
           Copy-Item dist/qr-reader.exe "out/qr-reader-$env:VERSION-windows-x64.exe"
           Copy-Item sbom.cdx.json "out/qr-reader-$env:VERSION-sbom.cdx.json"
           Copy-Item THIRD-PARTY-LICENSES.txt out/THIRD-PARTY-LICENSES.txt
+          Copy-Item LICENSE out/LICENSE.txt
           # GPL-3.0: the corresponding source travels with every binary release
           git archive --format=zip --prefix="QR-Reader-RS-$env:VERSION/" --output="out/qr-reader-$env:VERSION-source.zip" HEAD
           Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
@@ -124,7 +125,7 @@ jobs:
           gh attestation verify .\qr-reader-$env:VERSION-windows-x64.exe -R $repo
           ``````
 
-          SBOM (CycloneDX 1.5): ``qr-reader-$env:VERSION-sbom.cdx.json`` · Third-party notices / 第三方授權聲明: ``THIRD-PARTY-LICENSES.txt``
+          License / 授權: GPL-3.0-or-later (``LICENSE.txt``) · SBOM (CycloneDX 1.5): ``qr-reader-$env:VERSION-sbom.cdx.json`` · Third-party notices / 第三方授權聲明: ``THIRD-PARTY-LICENSES.txt``
           "@
           Set-Content notes.md $notes -Encoding utf8
           $files = (Get-ChildItem out -File).FullName
@@ -132,7 +133,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --repo $repo --clobber
           } else {
-            gh release create $tag @files --repo $repo --draft --title "QR Reader $tag" --notes-file notes.md --generate-notes
+            gh release create $tag @files --repo $repo --draft --title "QR Reader RS $tag" --notes-file notes.md --generate-notes
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host "Draft created. Approve and publish with: scripts\approve-release.ps1 -Tag $tag"

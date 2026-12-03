@@ -11,7 +11,7 @@
          本機驗證一次，上傳 SHA256SUMS.txt.asc
       4. 把草稿改為正式發布
 
-    QR Reader 沒有自動更新：這份簽章讓使用者能用 https://github.com/<帳號>.gpg 的公鑰確認
+    QR Reader RS 沒有自動更新：這份簽章讓使用者能用 https://github.com/<帳號>.gpg 的公鑰確認
     下載的檔案是你本人核准的（gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt）。
 
 .PARAMETER Tag

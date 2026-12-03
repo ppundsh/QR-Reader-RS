@@ -21,11 +21,12 @@ BEGIN
     BEGIN
         BLOCK "040404b0"
         BEGIN
-            VALUE "FileDescription", "QR Reader"
+            VALUE "FileDescription", "QR Reader RS"
             VALUE "FileVersion", "@VERSION@"
             VALUE "InternalName", "qr-reader"
+            VALUE "LegalCopyright", "Copyright (C) 2026 ppundsh, GPL-3.0-or-later"
             VALUE "OriginalFilename", "qr-reader.exe"
-            VALUE "ProductName", "QR Reader"
+            VALUE "ProductName", "QR Reader RS"
             VALUE "ProductVersion", "@VERSION@"
         END
     END

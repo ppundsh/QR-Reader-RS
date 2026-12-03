@@ -15,6 +15,8 @@
       6. after the workflow finished: scripts\approve-release.ps1 -Tag vX.Y.Z
 
 .EXAMPLE
+    release.cmd patch        # 0.1.0 -> 0.1.1 (also: minor, major)
+.EXAMPLE
     release.cmd 0.2.0
     powershell -ExecutionPolicy Bypass -File scripts\release.ps1 0.2.0 -Force
 #>
@@ -59,9 +61,19 @@ if ($verIdx -lt 0) { Fail 'version not found in [package] of Cargo.toml' }
 
 if (-not $Version) {
     Write-Host "Current version: $current"
-    $Version = Read-Host 'New version (x.y.z)'
+    $Version = Read-Host 'New version (x.y.z, or patch / minor / major)'
 }
 $Version = $Version.Trim().TrimStart('v')
+if ($Version -in @('patch', 'minor', 'major')) {
+    if ($current -notmatch '^(\d+)\.(\d+)\.(\d+)$') { Fail "current version '$current' is not x.y.z" }
+    $ma = [int]$Matches[1]; $mi = [int]$Matches[2]; $pa = [int]$Matches[3]
+    switch ($Version) {
+        'patch' { $pa++ }
+        'minor' { $mi++; $pa = 0 }
+        'major' { $ma++; $mi = 0; $pa = 0 }
+    }
+    $Version = "$ma.$mi.$pa"
+}
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { Fail "Invalid version '$Version'. Use x.y.z (e.g. 1.0.0)" }
 $tag = "v$Version"
 Write-Host "==> Preparing release $tag (current $current)" -ForegroundColor Cyan
@@ -72,9 +84,12 @@ if (-not $signingKey) { Fail 'commit/tag signing is not set up – run scripts\s
 cmd /d /c "git rev-parse --is-inside-work-tree >nul 2>&1"
 if ($LASTEXITCODE -ne 0) { Fail 'not a git repository (git init + add the GitHub remote first)' }
 
-# 0. working tree
-$dirty = (cmd /d /c "git status --porcelain") -join "`n"
-if ($dirty) { Write-Host '    Warning: you have uncommitted changes (they are not part of the release commit).' -ForegroundColor Yellow }
+# 0. working tree: the release commit must contain only the version bump (same rule as cbxshell-rs)
+$dirty = (cmd /d /c "git status --porcelain --untracked-files=no") -join "`n"
+if ($dirty) {
+    Write-Host $dirty
+    Fail 'uncommitted changes to tracked files – commit (or stash) them first'
+}
 
 # 1. existing tags
 cmd /d /c "git rev-parse -q --verify refs/tags/$tag >nul 2>&1"

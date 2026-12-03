@@ -1,4 +1,4 @@
-# QR Reader release approvers — maintainer YubiKey public keys.
+# QR Reader RS release approvers — maintainer YubiKey public keys.
 #
 # .github/workflows/release.yml only builds a release for a tag signed by one of these keys,
 # and scripts/approve-release.ps1 only publishes (and signs SHA256SUMS.txt) with one of them.
