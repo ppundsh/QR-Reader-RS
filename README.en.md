@@ -21,17 +21,17 @@ An offline QR code reader for Windows, written in Rust. The middle of the window
 
 ## Download
 
-Get `qr-reader-<version>-windows-x64.exe` from [Releases](https://github.com/ppundsh/QR-Reader-RS/releases) – a single portable executable, no installer. Each release also contains:
+Get `qr-reader-rs-<version>-windows-x64.exe` from [Releases](https://github.com/ppundsh/QR-Reader-RS/releases) – a single portable executable, no installer. Each release also contains:
 
 - `SHA256SUMS.txt` and **`SHA256SUMS.txt.asc`**: checksums signed by the maintainer's YubiKey (OpenPGP)
-- `qr-reader-<version>-source.zip`: the corresponding source (GPL-3.0)
+- `qr-reader-rs-<version>-source.zip`: the corresponding source (GPL-3.0)
 - the CycloneDX SBOM, the third-party notices `THIRD-PARTY-LICENSES.txt` and a GitHub build provenance attestation
 
 ```powershell
 Invoke-WebRequest https://github.com/ppundsh.gpg -OutFile owner.gpg; gpg --import owner.gpg
 gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt                               # checksums approved by the maintainer
-Get-FileHash .\qr-reader-<version>-windows-x64.exe -Algorithm SHA256         # compare with SHA256SUMS.txt
-gh attestation verify .\qr-reader-<version>-windows-x64.exe -R ppundsh/QR-Reader-RS   # built by this repo's Actions
+Get-FileHash .\qr-reader-rs-<version>-windows-x64.exe -Algorithm SHA256         # compare with SHA256SUMS.txt
+gh attestation verify .\qr-reader-rs-<version>-windows-x64.exe -R ppundsh/QR-Reader-RS   # built by this repo's Actions
 ```
 
 The app is fully offline and has no auto-updater; check Releases for new versions.
@@ -86,7 +86,7 @@ Double-click **`build.cmd`**. It runs `scripts\build-windows.ps1`, which:
 2. creates `.cargo\config.toml` from `cargo-config.toml` (Control Flow Guard, static CRT) if missing
 3. regenerates the SBOM from `cargo tree`: `sbom.tsv` (embedded in the exe, shown in the help panel) and `sbom.cdx.json` (CycloneDX 1.5 for vulnerability scanners), and collects the license files of every component linked into the exe (plus the Rust standard library) via `cargo metadata` into `THIRD-PARTY-LICENSES.txt` (also embedded) – files are only rewritten when they change
 4. runs `cargo test` (including an SBOM ↔ `Cargo.lock` consistency check), then `cargo build --release`
-5. copies the result to `dist\qr-reader.exe` and prints its SHA-256; the full log goes to `checks.log`
+5. copies the result to `dist\qr-reader-rs.exe` and prints its SHA-256; the full log goes to `checks.log`
 
 | Option | |
 |---|---|

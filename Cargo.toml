@@ -15,7 +15,7 @@ name = "qr_reader_rs"
 path = "src/lib.rs"
 
 [[bin]]
-name = "qr-reader"
+name = "qr-reader-rs"
 path = "src/main.rs"
 
 [dependencies]

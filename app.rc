@@ -23,9 +23,9 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "QR Reader RS"
             VALUE "FileVersion", "@VERSION@"
-            VALUE "InternalName", "qr-reader"
+            VALUE "InternalName", "qr-reader-rs"
             VALUE "LegalCopyright", "Copyright (C) 2026 ppundsh, GPL-3.0-or-later"
-            VALUE "OriginalFilename", "qr-reader.exe"
+            VALUE "OriginalFilename", "qr-reader-rs.exe"
             VALUE "ProductName", "QR Reader RS"
             VALUE "ProductVersion", "@VERSION@"
         END

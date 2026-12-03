@@ -72,7 +72,7 @@ if ($LASTEXITCODE -ne 0) { Fail "git verify-tag $Tag 失敗：標籤未簽章或
 
 # ---------------------------------------------------------------------------------------
 Step "下載草稿 Release $Tag"
-$work = Join-Path $env:TEMP "qr-reader-approve-$Version"
+$work = Join-Path $env:TEMP "qr-reader-rs-approve-$Version"
 if (Test-Path $work) { Remove-Item -LiteralPath $work -Recurse -Force }
 New-Item -ItemType Directory -Path $work | Out-Null
 & gh release download $Tag -R $Repo -p $Asset -p 'SHA256SUMS.txt' -D $work

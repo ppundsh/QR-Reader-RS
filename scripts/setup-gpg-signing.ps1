@@ -129,7 +129,7 @@ if (-not (Find-Key $keys $cardSigFpr)) {
     & $Gpg --list-keys $cardSigFpr *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host "    這台電腦沒有這把金鑰的公鑰，從 GitHub 匯入（https://github.com/$Owner.gpg）…" -ForegroundColor Yellow
-        $pubFile = Join-Path $env:TEMP 'qr-reader-owner.gpg'
+        $pubFile = Join-Path $env:TEMP 'qr-reader-rs-owner.gpg'
         try {
             Invoke-WebRequest -UseBasicParsing "https://github.com/$Owner.gpg" -OutFile $pubFile
             & $Gpg --batch --import $pubFile
@@ -220,7 +220,7 @@ if (@($current | Where-Object { $_ -like "openpgp $($parts[0]) $($parts[1])*" })
 # ---------------------------------------------------------------------------------------
 Step '測試簽章（請輸入 YubiKey 的 OpenPGP PIN；若有設觸碰原則請觸碰）'
 $tmp = Join-Path $env:TEMP ('qr-gpg-test-' + [guid]::NewGuid().ToString('N') + '.txt')
-[IO.File]::WriteAllText($tmp, "qr-reader signing test`n")
+[IO.File]::WriteAllText($tmp, "qr-reader-rs signing test`n")
 & $Gpg --batch --yes --armor --detach-sign --local-user "$($sel.fpr)!" -o "$tmp.asc" $tmp
 $signed = ($LASTEXITCODE -eq 0)
 if ($signed) { & $Gpg --verify "$tmp.asc" $tmp 2>&1 | Out-Null; $signed = ($LASTEXITCODE -eq 0) }

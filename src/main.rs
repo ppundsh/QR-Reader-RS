@@ -8,5 +8,5 @@ fn main() {
     win::run();
 
     #[cfg(not(windows))]
-    eprintln!("qr-reader only runs on Windows.");
+    eprintln!("qr-reader-rs only runs on Windows.");
 }
