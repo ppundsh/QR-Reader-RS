@@ -1,6 +1,6 @@
 [package]
 name = "qr-reader-rs"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Offline QR code reader for Windows with a see-through scan window, spoofed-URL detection and an auto-wiping clipboard"
 license = "GPL-3.0-or-later"
