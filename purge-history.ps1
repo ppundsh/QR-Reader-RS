@@ -108,7 +108,7 @@ $tmp = "squash-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
 Invoke-Git checkout --orphan $tmp
 Invoke-Git add -A
 Write-Host '==> Signing the new commit with the YubiKey (OpenPGP PIN / touch)...' -ForegroundColor Yellow
-& git.exe commit -q -S -m 'QR Reader: initial public history' -m 'Repository history was squashed into this single commit to remove private data from earlier revisions.'
+& git.exe commit -q -S -m 'QR Reader RS: initial public history' -m 'Repository history was squashed into this single commit to remove private data from earlier revisions.'
 if ($LASTEXITCODE -ne 0) {
     # Back to the original branch with the working tree untouched; nothing was pushed.
     & git.exe symbolic-ref HEAD "refs/heads/$branch"

@@ -1,4 +1,4 @@
-# QR Reader
+# QR Reader RS
 
 **繁體中文** | [English](README.en.md)
 
@@ -100,7 +100,7 @@ gh attestation verify .\qr-reader-<版本>-windows-x64.exe -R ppundsh/QR-Reader-
 
 採用[語意化版本](https://semver.org/lang/zh-TW/)；版號只存在 `Cargo.toml`，`build.rs` 會把它填入 exe 的版本資訊與 manifest（`app.rc`／`app.manifest` 為範本）。發布流程與 cbxshell-rs 相同（簽章標籤 → 草稿 → YubiKey 核准）：
 
-1. **`release.cmd 0.2.0`**（`-Force` 覆寫既有 tag）：更新 `Cargo.toml`／`Cargo.lock` → 執行 `build-windows.ps1`（SBOM、授權聲明、測試、建置，失敗就不 commit）→ 簽章 commit `chore(release): v0.2.0` 與 **YubiKey 簽章的 tag** `v0.2.0` → 推送。
+1. **`release.cmd patch`**（第三位版號加 1；也可用 `minor`、`major` 或直接指定 `0.2.0`；`-Force` 覆寫既有 tag；有未 commit 的修改時拒絕執行）：更新 `Cargo.toml`／`Cargo.lock` → 執行 `build-windows.ps1`（SBOM、授權聲明、測試、建置，失敗就不 commit）→ 簽章 commit `chore(release): v0.2.0` 與 **YubiKey 簽章的 tag** `v0.2.0` → 推送。
 2. [`.github/workflows/release.yml`](.github/workflows/release.yml)：先確認 tag 是由 [`assets/release-approvers.pub`](assets/release-approvers.pub) 裡的 YubiKey 金鑰簽的（否則拒絕建置），再確認 tag 與 `Cargo.toml` 版號一致、跑同一支建置腳本、確認 SBOM／授權聲明已提交且最新，最後建立**草稿** Release（exe、原始碼 zip、`SHA256SUMS.txt`、SBOM、授權聲明、建置來源證明）。草稿使用者看不到。
 3. **`powershell -File scripts\approve-release.ps1 -Tag v0.2.0`**：在本機確認 tag 簽章、下載草稿並核對 exe 的 SHA-256，你輸入 `yes` 後用 YubiKey 簽署 `SHA256SUMS.txt`（上傳 `SHA256SUMS.txt.asc`）並正式發布。
 

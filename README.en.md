@@ -1,4 +1,4 @@
-# QR Reader
+# QR Reader RS
 
 [繁體中文](README.md) | **English**
 
@@ -100,7 +100,7 @@ Manual build: `cargo build --release` (needs the MSVC toolchain and Build Tools 
 
 [Semantic Versioning](https://semver.org); `Cargo.toml` is the only place the version lives – `build.rs` fills it into the exe's version info and manifest (`app.rc` / `app.manifest` are templates). Same release standard as cbxshell-rs (signed tag → draft → YubiKey approval):
 
-1. **`release.cmd 0.2.0`** (`-Force` overwrites an existing tag): sets the version in `Cargo.toml` / `Cargo.lock` → runs `build-windows.ps1` (SBOM, notices, tests, build; nothing is committed if it fails) → signed commit `chore(release): v0.2.0` and **YubiKey-signed tag** `v0.2.0` → push.
+1. **`release.cmd patch`** (bumps the last number; also `minor`, `major` or an explicit `0.2.0`; `-Force` overwrites an existing tag; refuses to run with uncommitted changes): sets the version in `Cargo.toml` / `Cargo.lock` → runs `build-windows.ps1` (SBOM, notices, tests, build; nothing is committed if it fails) → signed commit `chore(release): v0.2.0` and **YubiKey-signed tag** `v0.2.0` → push.
 2. [`.github/workflows/release.yml`](.github/workflows/release.yml) refuses tags not signed by a key in [`assets/release-approvers.pub`](assets/release-approvers.pub), checks the tag matches `Cargo.toml`, runs the same build script, verifies the committed SBOM/notices are current and creates a **draft** release (exe, source zip, `SHA256SUMS.txt`, SBOM, notices, provenance attestation). Users cannot see drafts.
 3. **`powershell -File scripts\approve-release.ps1 -Tag v0.2.0`** verifies the tag signature locally, downloads the draft and checks the exe's SHA-256; after you type `yes` it signs `SHA256SUMS.txt` with the YubiKey (uploads `SHA256SUMS.txt.asc`) and publishes the release.
 
