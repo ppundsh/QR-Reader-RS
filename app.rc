@@ -1,0 +1,36 @@
+// TEMPLATE – build.rs fills in @...@ (version from Cargo.toml, absolute paths)
+// and compiles the result from OUT_DIR. Icon, version info, (MinGW only) manifest.
+// MSVC embeds the manifest through the linker instead (see build.rs).
+
+1 ICON "@ICON@"
+
+#ifdef EMBED_MANIFEST
+1 24 "@MANIFEST@"
+#endif
+
+1 VERSIONINFO
+FILEVERSION @VERSION_COMMA@
+PRODUCTVERSION @VERSION_COMMA@
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040404b0"
+        BEGIN
+            VALUE "FileDescription", "QR Reader"
+            VALUE "FileVersion", "@VERSION@"
+            VALUE "InternalName", "qr-reader"
+            VALUE "OriginalFilename", "qr-reader.exe"
+            VALUE "ProductName", "QR Reader"
+            VALUE "ProductVersion", "@VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0404, 1200
+    END
+END

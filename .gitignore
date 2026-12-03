@@ -1,0 +1,26 @@
+# Build output
+/target/
+/dist/
+*.pdb
+
+# Created locally by scripts/build-windows.ps1 from cargo-config.toml
+/.cargo/
+
+# Logs
+checks.log
+*.log
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Secrets (never commit)
+.env
+*.pem
+*.key
+*.pfx
+*.p12

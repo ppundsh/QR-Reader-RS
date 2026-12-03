@@ -1,0 +1,8 @@
+# Hardening for the MSVC build:
+#  - Control Flow Guard
+#  - static CRT (no vcruntime DLL to plant next to the exe)
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static"]

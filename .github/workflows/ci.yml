@@ -1,0 +1,39 @@
+name: CI
+
+# Actions are pinned to commit SHAs (update them deliberately, not implicitly).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          components: clippy
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Test and build (same script as build.cmd)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: SBOM and third-party notices must be committed and up to date
+        shell: pwsh
+        run: git diff --exit-code -- sbom.tsv sbom.cdx.json THIRD-PARTY-LICENSES.txt
+
+      - name: Clippy
+        run: cargo clippy --release --locked -- -D warnings

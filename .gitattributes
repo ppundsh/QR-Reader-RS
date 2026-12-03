@@ -1,0 +1,26 @@
+* text=auto
+
+# Source and generated text files keep LF everywhere
+# (sbom.tsv is embedded in the exe and compared byte-for-byte by the build script).
+*.rs text eol=lf
+*.toml text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.tsv text eol=lf
+*.rc text eol=lf
+*.manifest text eol=lf
+*.py text eol=lf
+Cargo.lock text eol=lf
+*.txt text eol=lf
+LICENSE text eol=lf
+licenses/** text eol=lf
+# Git hooks run under sh and must keep LF.
+.githooks/* text eol=lf
+
+# Windows scripts keep CRLF in the working tree.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+*.ico binary
+*.png binary
