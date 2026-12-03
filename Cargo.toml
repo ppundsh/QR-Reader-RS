@@ -1,0 +1,61 @@
+[package]
+name = "qr-reader-rs"
+version = "1.0.0"
+edition = "2021"
+description = "Offline QR code reader for Windows with a see-through scan window, spoofed-URL detection and an auto-wiping clipboard"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/ppundsh/QR-Reader-RS"
+readme = "README.md"
+keywords = ["qr-code", "windows", "homoglyph", "phishing", "offline"]
+categories = ["gui", "multimedia::images"]
+build = "build.rs"
+
+[lib]
+name = "qr_reader_rs"
+path = "src/lib.rs"
+
+[[bin]]
+name = "qr-reader"
+path = "src/main.rs"
+
+[dependencies]
+# Pure-Rust QR decoder, no network, no image codecs needed.
+rqrr = { version = "0.11", default-features = false }
+unicode-normalization = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-numerics = "0.2"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Direct2D",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Controls",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_System_Registry",
+    "Win32_System_Ole",
+] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+# keep unwinding so a decoder panic on a hostile image can be caught
+panic = "unwind"
+
+[dev-dependencies]
+qrcode = { version = "0.14", default-features = false }
+
+[build-dependencies]
+embed-resource = "3.0.12"

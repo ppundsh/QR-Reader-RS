@@ -1,0 +1,138 @@
+name: Release
+
+# Same release standard as cbxshell-rs:
+#   1. scripts/release.ps1 pushes a tag signed with the maintainer's YubiKey (OpenPGP);
+#   2. this workflow refuses tags not signed by a key in assets/release-approvers.pub,
+#      builds, and creates a DRAFT release (users cannot see it);
+#   3. scripts/approve-release.ps1 checks the draft, signs SHA256SUMS.txt with the
+#      YubiKey and publishes it.
+# Actions are pinned to commit SHAs and release builds use no cache.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: windows-latest
+    permissions:
+      contents: write      # create the draft release
+      id-token: write      # build provenance attestation
+      attestations: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Verify tag is signed by a release approver (YubiKey OpenPGP)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $owner = $env:GITHUB_REPOSITORY_OWNER
+          $gpg = 'C:\Program Files\Git\usr\bin\gpg.exe'
+          git fetch --force origin "refs/tags/${tag}:refs/tags/$tag"
+          Invoke-WebRequest "https://github.com/$owner.gpg" -OutFile "$env:RUNNER_TEMP/owner.gpg"
+          & $gpg --batch --import "$env:RUNNER_TEMP/owner.gpg"
+          $raw = git -c gpg.program="$gpg" verify-tag --raw $tag 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) { throw "tag signature invalid`n$raw" }
+          $fpr = ([regex]'VALIDSIG ([0-9A-F]{40})').Match($raw).Groups[1].Value
+          if (-not $fpr) { throw "no valid signature on $tag`n$raw" }
+          $ssh = (& $gpg --export-ssh-key "$fpr!") -split '\s+'
+          $line = "openpgp $($ssh[0]) $($ssh[1])"
+          if (-not (Select-String -LiteralPath assets/release-approvers.pub -SimpleMatch $line -Quiet)) {
+            throw "tag signed by $fpr, which is not a release approver"
+          }
+          Write-Host "Tag $tag signed by release approver $fpr"
+
+      - name: Install Rust stable (MSVC)
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Read version from Cargo.toml
+        shell: pwsh
+        run: |
+          $m = Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+          $ver = $m.Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and "v$ver" -ne $env:GITHUB_REF_NAME) {
+            throw "Tag $env:GITHUB_REF_NAME does not match Cargo.toml version $ver (use scripts/release.ps1)"
+          }
+          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Test and build (same script as build.cmd)
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: SBOM and third-party notices must be committed and up to date
+        shell: pwsh
+        run: git diff --exit-code -- sbom.tsv sbom.cdx.json THIRD-PARTY-LICENSES.txt
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item dist/qr-reader.exe "out/qr-reader-$env:VERSION-windows-x64.exe"
+          Copy-Item sbom.cdx.json "out/qr-reader-$env:VERSION-sbom.cdx.json"
+          Copy-Item THIRD-PARTY-LICENSES.txt out/THIRD-PARTY-LICENSES.txt
+          # GPL-3.0: the corresponding source travels with every binary release
+          git archive --format=zip --prefix="QR-Reader-RS-$env:VERSION/" --output="out/qr-reader-$env:VERSION-source.zip" HEAD
+          Get-ChildItem out -File | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content out/SHA256SUMS.txt -Encoding ascii
+          Get-Content out/SHA256SUMS.txt
+
+      - name: Build provenance attestation
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        with:
+          subject-path: out/qr-reader-*-windows-x64.exe
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: qr-reader-${{ env.VERSION }}
+          path: out/*
+
+      # The draft is invisible to users until scripts/approve-release.ps1 signs and publishes it.
+      - name: Create draft release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $owner = $env:GITHUB_REPOSITORY_OWNER
+          $notes = @"
+          ## Download / 下載
+
+          ``qr-reader-$env:VERSION-windows-x64.exe`` – portable, no installer. Windows 10 1809+ (frosted UI and capture exclusion: Windows 10 2004+).
+          免安裝單一執行檔。原始碼（GPL-3.0-or-later）：``qr-reader-$env:VERSION-source.zip``
+
+          ## Verify / 驗證
+
+          ``````powershell
+          # 1. checksums are signed with the maintainer's YubiKey (OpenPGP)
+          Invoke-WebRequest https://github.com/$owner.gpg -OutFile owner.gpg; gpg --import owner.gpg
+          gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+          # 2. the file matches the signed checksum
+          Get-FileHash .\qr-reader-$env:VERSION-windows-x64.exe -Algorithm SHA256
+          # 3. built by this repository's GitHub Actions
+          gh attestation verify .\qr-reader-$env:VERSION-windows-x64.exe -R $repo
+          ``````
+
+          SBOM (CycloneDX 1.5): ``qr-reader-$env:VERSION-sbom.cdx.json`` · Third-party notices / 第三方授權聲明: ``THIRD-PARTY-LICENSES.txt``
+          "@
+          Set-Content notes.md $notes -Encoding utf8
+          $files = (Get-ChildItem out -File).FullName
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --repo $repo --clobber
+          } else {
+            gh release create $tag @files --repo $repo --draft --title "QR Reader $tag" --notes-file notes.md --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host "Draft created. Approve and publish with: scripts\approve-release.ps1 -Tag $tag"
