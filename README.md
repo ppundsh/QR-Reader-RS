@@ -85,14 +85,16 @@ gh attestation verify .\qr-reader-rs-<版本>-windows-x64.exe -R ppundsh/QR-Read
 1. 檢查 Rust 與 MSVC Build Tools（預設工具鏈不是 MSVC 時，本次建置改用 `stable-x86_64-pc-windows-msvc`）
 2. 沒有 `.cargo\config.toml` 時由 `cargo-config.toml` 建立（Control Flow Guard、靜態 CRT）
 3. 由 `cargo tree` 重新產生 SBOM：`sbom.tsv`（嵌入程式、顯示在說明面板）與 `sbom.cdx.json`（CycloneDX 1.5，給弱點掃描工具用）；並由 `cargo metadata` 收集所有編進 exe 的元件（含 Rust 標準函式庫）授權全文，產生 `THIRD-PARTY-LICENSES.txt`（同樣嵌入程式）。沒有變動就不改寫
-4. `cargo test`（含 SBOM 與 `Cargo.lock` 一致性檢查），再 `cargo build --release`
-5. 複製到 `dist\qr-reader-rs.exe` 並顯示 SHA-256，完整紀錄寫入 `checks.log`
+4. `cargo deny check`（規則在 `deny.toml`）：RustSec 弱點公告、只允許 GPL-3.0 相容的授權白名單、禁止任何網路／TLS 套件、只接受 crates.io 來源。沒裝 cargo-deny 時略過並提示，CI 一定會執行，有問題時也不會建立 Release
+5. `cargo test`（含 SBOM 與 `Cargo.lock` 一致性檢查），再 `cargo build --release`
+6. 複製到 `dist\qr-reader-rs.exe` 並顯示 SHA-256，完整紀錄寫入 `checks.log`
 
 | 參數 | |
 |---|---|
-| `-InstallMissing` | 用 winget 自動安裝缺少的 Rust／VS 2022 Build Tools |
+| `-InstallMissing` | 用 winget 自動安裝缺少的 Rust／VS 2022 Build Tools，並安裝 cargo-deny |
 | `-Run` | 建置完直接啟動 |
 | `-SkipTests` | 略過 `cargo test` |
+| `-SkipDeny` | 略過 `cargo deny check`（例如離線時） |
 
 手動編譯：`cargo build --release`（需 MSVC 工具鏈，以及勾選「使用 C++ 的桌面開發」的 Build Tools）。
 
@@ -135,6 +137,7 @@ release.cmd           發布（scripts/release.ps1）
 .github/workflows/    CI 與自動發布
 sbom.tsv              元件清單（自動產生，嵌入程式）
 sbom.cdx.json         CycloneDX SBOM（自動產生）
+deny.toml             cargo-deny 規則（弱點、授權、禁用套件、來源）
 THIRD-PARTY-LICENSES.txt  第三方授權全文（自動產生，嵌入程式）
 licenses/rust-std/    Rust 標準函式庫授權（產生上面那份時使用）
 .githooks/pre-push    拒絕推送未簽章的 commit／tag

@@ -9,19 +9,23 @@
       2. 確保 .cargo\config.toml 存在（Control Flow Guard + 靜態 CRT）
       3. 產生 SBOM（sbom.tsv 嵌入程式的說明面板、sbom.cdx.json 為 CycloneDX 1.5）
          與 THIRD-PARTY-LICENSES.txt（所有編進 exe 的元件之授權全文，也嵌入程式）
-      4. cargo test（安全分析、Punycode、QR 解碼、SBOM 一致性測試）
-      5. cargo build --release
-      6. 複製到 dist\qr-reader-rs.exe 並記錄 SHA-256
+      4. cargo deny check（RustSec 弱點公告、授權白名單、禁用套件、來源；需安裝 cargo-deny）
+      5. cargo test（安全分析、Punycode、QR 解碼、SBOM 一致性測試）
+      6. cargo build --release
+      7. 複製到 dist\qr-reader-rs.exe 並記錄 SHA-256
     完整輸出寫入專案根目錄的 checks.log。
 
 .PARAMETER InstallMissing
-    缺少的工具用 winget 自動安裝（Rust、VS 2022 Build Tools）。
+    缺少的工具用 winget 自動安裝（Rust、VS 2022 Build Tools），並以 cargo install 安裝 cargo-deny。
 
 .PARAMETER Run
     建置完成後直接啟動程式。
 
 .PARAMETER SkipTests
     略過 cargo test（只建置）。
+
+.PARAMETER SkipDeny
+    略過 cargo deny check（例如離線時無法下載 RustSec 弱點資料庫）。
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File scripts\build-windows.ps1
@@ -31,7 +35,8 @@
 param(
     [switch]$InstallMissing,
     [switch]$Run,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$SkipDeny
 )
 
 $ErrorActionPreference = 'Continue'
@@ -299,7 +304,24 @@ try { Update-Sbom; Update-ThirdParty } catch {
 }
 
 # ---------------------------------------------------------------------------------------
-# 4-5. Tests, build
+# 4. cargo-deny: advisories (RustSec), licenses, bans, sources – rules in deny.toml
+# ---------------------------------------------------------------------------------------
+if (-not $SkipDeny) {
+    if (-not (Test-Command 'cargo-deny') -and $InstallMissing) {
+        Invoke-Step 'cargo install cargo-deny' 'cargo install --locked cargo-deny'
+        Refresh-Path
+    }
+    if (Test-Command 'cargo-deny') {
+        Invoke-Step 'cargo deny check' 'cargo deny --locked --color never check'
+    } else {
+        Write-Host '==> cargo deny check：未安裝 cargo-deny，略過（CI 一定會檢查）' -ForegroundColor Yellow
+        Write-Host '    安裝：cargo install --locked cargo-deny（或加 -InstallMissing）' -ForegroundColor Yellow
+        Write-Log "`r`n==== cargo deny check ====`r`nSKIPPED: cargo-deny not installed"
+    }
+}
+
+# ---------------------------------------------------------------------------------------
+# 5-6. Tests, build
 # ---------------------------------------------------------------------------------------
 if (-not $SkipTests) {
     Invoke-Step 'cargo test' 'cargo test --locked'
@@ -307,7 +329,7 @@ if (-not $SkipTests) {
 Invoke-Step 'cargo build --release' 'cargo build --release --locked'
 
 # ---------------------------------------------------------------------------------------
-# 6. Artifact
+# 7. Artifact
 # ---------------------------------------------------------------------------------------
 $exe = Join-Path $Root 'target\release\qr-reader-rs.exe'
 $distDir = Join-Path $Root 'dist'

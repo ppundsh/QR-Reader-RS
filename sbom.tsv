@@ -27,7 +27,7 @@ build	proc-macro2	1.0.107	MIT OR Apache-2.0
 build	quote	1.0.47	MIT OR Apache-2.0
 build	rustc_version	0.4.1	MIT OR Apache-2.0
 build	semver	1.0.28	MIT OR Apache-2.0
-build	serde_core	1.0.229	MIT OR Apache-2.0
+build	serde_core	1.0.230	MIT OR Apache-2.0
 build	serde_spanned	1.1.3	MIT OR Apache-2.0
 build	shlex	2.0.1	MIT OR Apache-2.0
 build	syn	2.0.119	MIT OR Apache-2.0

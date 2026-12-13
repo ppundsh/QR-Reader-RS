@@ -85,14 +85,16 @@ Double-click **`build.cmd`**. It runs `scripts\build-windows.ps1`, which:
 1. checks Rust and the MSVC Build Tools (switches to `stable-x86_64-pc-windows-msvc` for this build if the default toolchain is not MSVC)
 2. creates `.cargo\config.toml` from `cargo-config.toml` (Control Flow Guard, static CRT) if missing
 3. regenerates the SBOM from `cargo tree`: `sbom.tsv` (embedded in the exe, shown in the help panel) and `sbom.cdx.json` (CycloneDX 1.5 for vulnerability scanners), and collects the license files of every component linked into the exe (plus the Rust standard library) via `cargo metadata` into `THIRD-PARTY-LICENSES.txt` (also embedded) – files are only rewritten when they change
-4. runs `cargo test` (including an SBOM ↔ `Cargo.lock` consistency check), then `cargo build --release`
-5. copies the result to `dist\qr-reader-rs.exe` and prints its SHA-256; the full log goes to `checks.log`
+4. runs `cargo deny check` (rules in `deny.toml`): RustSec advisories, a license allow-list compatible with GPL-3.0, no network/TLS crates, crates.io as the only source. Skipped with a hint when cargo-deny is not installed; CI always runs it and no release is built while it fails
+5. runs `cargo test` (including an SBOM ↔ `Cargo.lock` consistency check), then `cargo build --release`
+6. copies the result to `dist\qr-reader-rs.exe` and prints its SHA-256; the full log goes to `checks.log`
 
 | Option | |
 |---|---|
-| `-InstallMissing` | install missing Rust / VS 2022 Build Tools with winget |
+| `-InstallMissing` | install missing Rust / VS 2022 Build Tools with winget, and cargo-deny |
 | `-Run` | start the app after building |
 | `-SkipTests` | skip `cargo test` |
+| `-SkipDeny` | skip `cargo deny check` (e.g. offline) |
 
 Manual build: `cargo build --release` (needs the MSVC toolchain and Build Tools with “Desktop development with C++”).
 
@@ -135,6 +137,7 @@ release.cmd           release (scripts/release.ps1)
 .github/workflows/    CI and release
 sbom.tsv              component list (generated, embedded in the exe)
 sbom.cdx.json         CycloneDX SBOM (generated)
+deny.toml             cargo-deny rules (advisories, licenses, bans, sources)
 THIRD-PARTY-LICENSES.txt  third-party license texts (generated, embedded in the exe)
 licenses/rust-std/    Rust standard library license (input for the file above)
 .githooks/pre-push    refuses unsigned commits/tags

@@ -1,0 +1,79 @@
+# cargo-deny configuration – https://embarkstudios.github.io/cargo-deny/
+# Run locally: cargo deny --locked check  (build.cmd runs it when cargo-deny is installed)   (install: cargo install --locked cargo-deny)
+# CI runs the same check on every push / pull request (.github/workflows/ci.yml).
+
+[graph]
+# The app only ships for Windows x64; evaluate exactly that dependency graph.
+targets = ["x86_64-pc-windows-msvc"]
+all-features = true
+
+[output]
+feature-depth = 1
+
+# ---------------------------------------------------------------------------------------
+# Security advisories (RustSec advisory database)
+# ---------------------------------------------------------------------------------------
+[advisories]
+# Vulnerabilities always fail. Unmaintained / unsound / yanked crates fail too, so every
+# exception is a deliberate, documented entry below.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = [
+    # { id = "RUSTSEC-YYYY-NNNN", reason = "why it does not affect this app" },
+]
+
+# ---------------------------------------------------------------------------------------
+# Licenses: everything must be compatible with GPL-3.0-or-later and is listed in
+# THIRD-PARTY-LICENSES.txt. Only licenses actually in use are allowed.
+# ---------------------------------------------------------------------------------------
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Zlib",
+    "ISC",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.93
+unused-allowed-license = "warn"
+exceptions = [
+    # this project itself
+    { name = "qr-reader-rs", allow = ["GPL-3.0-or-later"] },
+]
+
+# ---------------------------------------------------------------------------------------
+# Banned crates / duplicate versions
+# ---------------------------------------------------------------------------------------
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = false
+highlight = "all"
+skip = [
+    # windows 0.61 (runtime) and windows-sys 0.61 (winreg, build-time only) pin different
+    # windows-link versions; both are tiny raw-dylib shims from the same upstream.
+    { crate = "windows-link@0.1.3", reason = "windows 0.61 vs windows-sys 0.61 (build-time)" },
+]
+deny = [
+    # The app is fully offline and must never link a network or TLS stack.
+    { name = "openssl", reason = "no network / TLS in this app" },
+    { name = "openssl-sys", reason = "no network / TLS in this app" },
+    { name = "native-tls", reason = "no network / TLS in this app" },
+    { name = "rustls", reason = "no network / TLS in this app" },
+    { name = "reqwest", reason = "no network in this app" },
+    { name = "hyper", reason = "no network in this app" },
+    { name = "ureq", reason = "no network in this app" },
+    { name = "curl", reason = "no network in this app" },
+    { name = "curl-sys", reason = "no network in this app" },
+    { name = "tokio", reason = "no network / async runtime in this app" },
+]
+
+# ---------------------------------------------------------------------------------------
+# Sources: crates.io only – no git dependencies, no other registries
+# ---------------------------------------------------------------------------------------
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
