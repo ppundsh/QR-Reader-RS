@@ -24,3 +24,9 @@ licenses/** text eol=lf
 
 *.ico binary
 *.png binary
+
+# Build / release tooling is not part of the program: keep it out of GitHub's language stats.
+scripts/** linguist-detectable=false
+.githooks/** linguist-detectable=false
+*.cmd linguist-detectable=false
+*.psd1 linguist-detectable=false

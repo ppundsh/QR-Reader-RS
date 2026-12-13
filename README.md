@@ -119,10 +119,6 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  
 
 它會：找到 Gpg4win 的 `gpg.exe` 與 YubiKey 簽章槽的金鑰；設定 commit／tag 一律簽章（`gpg.format=openpgp`）；啟用 `.githooks/pre-push`（未用這把金鑰簽章的 commit／tag 拒絕推送，緊急時 `git push --no-verify`）；最後實際簽一次測試資料。建議再執行 `ykman openpgp keys set-touch sig on`，讓每次簽章都必須觸碰。
 
-### 清除舊歷史
-
-早期的 commit 若未簽章或含不該公開的資料，執行 **`purge-history.cmd`**（同 cbxshell-rs）：確認 `build.cmd` 剛通過、掃描即將提交的檔案有無本機路徑與 email、把舊歷史備份成 repo 外的 bundle，輸入 `PURGE` 後才把整段歷史換成一個以 YubiKey 簽章的新 commit 並強制推送。
-
 ## 需求
 
 Windows 10 1809 以上；模糊背景與「不被截圖」需 Windows 10 2004 以上（Windows 11 皆可）。
@@ -130,7 +126,7 @@ Windows 10 1809 以上；模糊背景與「不被截圖」需 Windows 10 2004 �
 ## 專案結構
 
 ```
-assets/app.ico        應用程式圖示（tools/make_icon.py 可重新產生）
+assets/app.ico        應用程式圖示
 app.rc                範本：圖示與版本資訊（MinGW 版也在此嵌入 manifest）
 app.manifest          範本：Per-Monitor-V2 DPI、asInvoker
 release.cmd           發布（scripts/release.ps1）
@@ -143,7 +139,6 @@ licenses/rust-std/    Rust 標準函式庫授權（產生上面那份時使用�
 .githooks/pre-push    拒絕推送未簽章的 commit／tag
 assets/release-approvers.pub  可核准發布的 YubiKey 公鑰
 release.config.psd1   發布設定（repo、檔名、版號位置）
-purge-history.cmd     清除舊 git 歷史（見上）
 src/analysis.rs       內容安全分析（平台無關，有單元測試）
 src/confusables.rs    同形字對照表
 src/punycode.rs       RFC 3492 解碼

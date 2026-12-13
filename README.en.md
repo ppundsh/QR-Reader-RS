@@ -119,10 +119,6 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  
 
 It finds Gpg4win's `gpg.exe` and the key in the YubiKey's signature slot; signs every commit and tag (`gpg.format=openpgp`); enables `.githooks/pre-push` (refuses commits/tags not signed by this key; `git push --no-verify` in an emergency); and makes a test signature. Consider `ykman openpgp keys set-touch sig on` so every signature needs a touch.
 
-### Purging old history
-
-If early commits are unsigned or contain data that should not be public, run **`purge-history.cmd`** (same as cbxshell-rs): it requires a fresh passing `build.cmd`, scans the files to be committed for machine paths and e-mail addresses, backs up the old history to a bundle outside the repository and, only after you type `PURGE`, replaces the whole history with one YubiKey-signed commit and force-pushes it.
-
 ## Requirements
 
 Windows 10 1809 or later. The frosted background and capture exclusion need Windows 10 2004 or later (any Windows 11).
@@ -130,7 +126,7 @@ Windows 10 1809 or later. The frosted background and capture exclusion need Wind
 ## Project layout
 
 ```
-assets/app.ico        application icon (tools/make_icon.py regenerates it)
+assets/app.ico        application icon
 app.rc                template: icon + version info (MinGW builds also embed the manifest here)
 app.manifest          template: Per-Monitor-V2 DPI, asInvoker
 release.cmd           release (scripts/release.ps1)
@@ -143,7 +139,6 @@ licenses/rust-std/    Rust standard library license (input for the file above)
 .githooks/pre-push    refuses unsigned commits/tags
 assets/release-approvers.pub  YubiKey keys allowed to approve releases
 release.config.psd1   release settings (repo, asset name, version location)
-purge-history.cmd     purge old git history (see above)
 src/analysis.rs       content security analysis (platform independent, unit tested)
 src/confusables.rs    look-alike character table
 src/punycode.rs       RFC 3492 decoder
