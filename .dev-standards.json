@@ -1,0 +1,6 @@
+{
+  "$comment": "dev-standards 專案設定。check = 全套檢查（test-runner 與 CI 使用，只看 exit code）；unitTest = TDD 時跑單一單元的指令範例。既有程式碼未以 rustfmt 排版，所以 check 不含 cargo fmt。",
+  "primaryLanguage": "rust",
+  "check": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run-checks.ps1",
+  "unitTest": "cargo test --lib <filter>"
+}

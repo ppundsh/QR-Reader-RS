@@ -1,0 +1,67 @@
+# GH-1：feat: OCR base64 解碼（螢幕範圍 + 剪貼簿貼上）
+
+- Issue：https://github.com/ppundsh/QR-Reader-RS/issues/1
+- 分支：`feature/GH-1-ocr-base64`
+- 類型：feature　範圍：Medium
+- 建立：2026-12-18
+
+## 方案（PLAN_CONFIRMED 的內容）
+
+- 問題理解：除了即時掃 QR，還要能把畫面上（OCR）或剪貼簿裡的 base64 字串解碼。OCR 容易認錯字元，所以用混淆組替換逐一嘗試。結果是文字就顯示，不是文字就另存檔案。
+- 實作方向：
+  - 純邏輯放在 `src/b64.rs`：normalize、decode、candidates、classify。
+  - Windows 相關：`src/win/clipboard.rs` 新增 `read_text`；新增 `src/win/ocr.rs`（`Windows.Media.Ocr`）與 `src/win/save.rs`（`IFileSaveDialog`）；`src/win/capture.rs` 加入 OCR 請求流程；`src/win/mod.rs` 加入按鈕與候選切換。
+- 規格與決定：
+  - 混淆組：`0/O/o`、`1/l/I/i`、`5/S/s`、`8/B`、`2/Z/z`、`6/G`、`9/g/q`、`+/t`、`//l/I`。每個字元的候選是所有包含它的混淆組的聯集。
+  - 展開順序：替換越少越優先。上限是 4096 種組合或 1 秒，先到先停。結果去除重複。
+  - 判定為文字的條件：合法 UTF-8，且沒有控制字元（`\n`、`\r`、`\t` 除外）。
+  - 標準字母表；padding 可以省略，有寫的話必須正確。
+  - 輸入上限 16 KiB（去掉空白之前的大小）。
+  - 多個候選時，用狀態列的「候選 n/m ▸」按鈕切換。
+  - 非文字結果：用原始字串解碼後，以 `IFileSaveDialog` 存檔，並標示「未經驗證」。
+  - OCR 語言先用 en-US，沒有再用使用者設定的語言。
+  - 剪貼簿只在按下貼上時讀取一次，用完就抹除。
+- 潛在風險：
+  - `hardening::apply()` 的映像載入政策可能影響 WinRT OCR。
+  - OCR 語言套件不一定有安裝。
+  - 剪貼簿讀取是新的外部輸入。
+- 不做的事：
+  - URL-safe base64。
+  - 自動（持續）OCR。
+  - 剪貼簿監聽。
+  - 猜測檔案類型或副檔名。
+
+## 開發單元
+
+- [x] 0. `.dev-standards.json` + `scripts/run-checks.ps1`（clippy、test、cargo deny）
+- [ ] 1. U1 `normalize`／`decode` — 分工：A — 測試：RFC 4648 測試向量、空白、padding 省略／錯誤、非法字元、長度上限
+- [ ] 2. U2 `candidates` — 分工：A — 測試：聯集、排序、去重、4096 與時間上限、對抗性測試（不 panic、時限內結束）
+- [ ] 3. U3 `classify` — 分工：A — 測試：文字、多候選、二進位、無效、達上限
+- [ ] 4. U4 剪貼簿 `read_text` — 分工：A — 測試：Windows 上寫入後讀回、超過上限
+- [ ] 5. U5 OCR 包裝 — 分工：A — 測試：BGRA 轉換函式；OCR 本身做實機驗證
+- [ ] 6. U6 OCR 請求流程 — 分工：A — 測試：實機
+- [ ] 7. U7 UI — 分工：A — 測試：版面函式單元測試 + 實機
+- [ ] 8. U8 另存新檔 — 分工：A — 測試：實機
+- [ ] 9. U9 README 中英文
+- [ ] 全套測試（test-runner）
+- [ ] security-review、uiux-review
+- [ ] Code review（code-reviewer），🔴 清空
+- [ ] 實機驗證：OCR 文字、混淆校正、多候選切換、二進位存檔、貼上（base64／非 base64／超大）、沒有語言套件
+- [ ] 合併（ds merge）
+
+## 決策紀錄
+
+| 日期 | 決策 | 原因 |
+|---|---|---|
+| 2026-12-18 | 不加 base64 crate，自行實作 | 避免更新 SBOM、授權聲明、cargo-deny |
+| 2026-12-18 | `check` 不含 `cargo fmt --check` | 既有程式碼未以 rustfmt 排版（main 上有 143 處差異）；重新排版超出範圍 |
+| 2026-12-18 | `.dev-standards.json` 的 `ci` 欄位不設 | 專案有 GitHub CI（`ci.yml`），合併前看 CI 結果 |
+
+## 換機交接（2026-12-18，桌電）
+
+- 目前單元：0
+- 下一步：U1
+- 已知問題：無
+- 未提交的決定：無
+- 尚未實機驗證：全部
+- 測試狀態：main 上 clippy 與 27 個測試通過
