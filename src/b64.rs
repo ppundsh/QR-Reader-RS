@@ -164,6 +164,67 @@ pub fn for_each_candidate(s: &str, max: usize, deadline: std::time::Instant, mut
     Walk { visited, complete: true }
 }
 
+/// Most distinct texts kept for one input (bounds memory for crafted input).
+pub const MAX_TEXTS: usize = 64;
+
+/// What a piece of base64 decodes to.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// Readable text: one or more distinct candidates, the fewest substitutions first.
+    Texts { texts: Vec<String>, complete: bool },
+    /// No candidate is text, but the input itself decodes to these bytes (unverified).
+    Binary(Vec<u8>),
+    /// Nothing decodes. `complete` is false when a limit stopped the search early.
+    Invalid { complete: bool },
+    /// Input longer than `MAX_INPUT`.
+    TooLong,
+}
+
+/// Decoded bytes count as text: valid UTF-8 without control characters other than
+/// line breaks and tabs.
+pub fn is_text(bytes: &[u8]) -> bool {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => !s.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t')),
+        Err(_) => false,
+    }
+}
+
+/// Decode `raw` (whitespace ignored). With `correct`, OCR confusables are swapped in too
+/// (`for_each_candidate`, limited by `MAX_CANDIDATES` and `TIME_LIMIT`); without it only
+/// the exact input is decoded.
+pub fn classify(raw: &str, correct: bool) -> Outcome {
+    let Some(mut s) = normalize(raw) else {
+        return Outcome::TooLong;
+    };
+    let mut texts: Vec<String> = Vec::new();
+    let mut dropped = false;
+    let max = if correct { MAX_CANDIDATES } else { 1 };
+    let walk = for_each_candidate(&s, max, std::time::Instant::now() + TIME_LIMIT, |c| {
+        let Some(mut b) = decode(c) else { return };
+        if is_text(&b) && texts.len() < MAX_TEXTS {
+            if let Ok(t) = String::from_utf8(b) {
+                // canonical base64 makes candidates decode to distinct bytes; keep the check cheap anyway
+                if !texts.contains(&t) {
+                    texts.push(t);
+                }
+            }
+        } else {
+            dropped |= is_text(&b);
+            crate::wipe::bytes(&mut b);
+        }
+    });
+    let complete = !dropped && (walk.complete || !correct);
+    let out = if !texts.is_empty() {
+        Outcome::Texts { texts, complete }
+    } else if let Some(b) = decode(&s) {
+        Outcome::Binary(b)
+    } else {
+        Outcome::Invalid { complete }
+    };
+    crate::wipe::string(&mut s);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,5 +434,116 @@ mod candidate_tests {
             assert!(n <= MAX_CANDIDATES);
         }
         assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod classify_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn texts(o: Outcome) -> Vec<String> {
+        match o {
+            Outcome::Texts { texts, .. } => texts,
+            other => panic!("expected texts, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn text_rule() {
+        assert!(is_text(b"hello"));
+        assert!(is_text("中文 ✓\r\n\tok".as_bytes()));
+        assert!(!is_text(b"\x00abc"));
+        assert!(!is_text(b"a\x1bb"));
+        assert!(!is_text(b"a\x7fb"));
+        assert!(!is_text("a\u{85}b".as_bytes())); // C1 control
+        assert!(!is_text(&[0xff, 0xfe]));
+        assert!(!is_text(&[0xe4, 0xb8])); // truncated UTF-8
+    }
+
+    #[test]
+    fn exact_text() {
+        // "Hello, world" with whitespace and line breaks as OCR returns it
+        assert_eq!(texts(classify("SGVsbG8s\r\nIHdvcmxk", false)), ["Hello, world"]);
+        match classify("SGVsbG8sIHdvcmxk", true) {
+            Outcome::Texts { texts, complete } => {
+                assert_eq!(texts[0], "Hello, world");
+                assert!(complete);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn misread_is_corrected() {
+        // "b2s=" is "ok"; OCR read it as "bZs=" (2 -> Z), which is not canonical base64
+        assert_eq!(classify("bZs=", false), Outcome::Invalid { complete: true }.or_binary("bZs="));
+        let t = texts(classify("bZs=", true));
+        assert!(t.contains(&"ok".to_string()), "{t:?}");
+    }
+
+    #[test]
+    fn exact_input_wins_when_it_is_text() {
+        let t = texts(classify("b2s=", true));
+        assert_eq!(t[0], "ok");
+    }
+
+    #[test]
+    fn several_texts_are_all_offered_and_unique() {
+        let t = texts(classify("b2s=", true));
+        assert!(t.len() > 1, "{t:?}");
+        let mut u = t.clone();
+        u.sort();
+        u.dedup();
+        assert_eq!(u.len(), t.len());
+        assert!(t.len() <= MAX_TEXTS);
+    }
+
+    #[test]
+    fn binary_when_no_candidate_is_text() {
+        // 0xff 0x00 0xfe : "/wD+" contains confusables (/, +) but no variant is text
+        assert_eq!(classify("/wD+", false), Outcome::Binary(vec![0xff, 0x00, 0xfe]));
+        assert_eq!(classify("/wD+", true), Outcome::Binary(vec![0xff, 0x00, 0xfe]));
+    }
+
+    #[test]
+    fn invalid_input() {
+        assert_eq!(classify("", true), Outcome::Invalid { complete: true });
+        assert_eq!(classify("not base64!", true), Outcome::Invalid { complete: true });
+        assert_eq!(classify("Z", true), Outcome::Invalid { complete: true });
+    }
+
+    #[test]
+    fn too_long_input() {
+        assert_eq!(classify(&"A".repeat(MAX_INPUT + 1), true), Outcome::TooLong);
+    }
+
+    #[test]
+    fn adversarial_inputs_are_bounded() {
+        let start = Instant::now();
+        let inputs = [
+            "l".repeat(MAX_INPUT),
+            "b2s".repeat(MAX_INPUT / 3),
+            "0Oo1lIi5Ss8B2Zz6G9gq+t/".repeat(MAX_INPUT / 23),
+            "=".repeat(MAX_INPUT),
+            "🙂".repeat(MAX_INPUT / 4),
+        ];
+        for s in &inputs {
+            if let Outcome::Texts { texts, .. } = classify(s, true) {
+                assert!(texts.len() <= MAX_TEXTS);
+            }
+        }
+        // each input may use up to TIME_LIMIT; allow slack for slow debug builds
+        assert!(start.elapsed() < TIME_LIMIT * inputs.len() as u32 + Duration::from_secs(5), "took {:?}", start.elapsed());
+    }
+
+    impl Outcome {
+        /// Test helper: what an uncorrected misread is expected to be (binary or invalid).
+        fn or_binary(self, s: &str) -> Outcome {
+            match decode(s) {
+                Some(b) if !is_text(&b) => Outcome::Binary(b),
+                _ => self,
+            }
+        }
     }
 }
