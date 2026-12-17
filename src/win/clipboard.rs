@@ -4,10 +4,10 @@
 use windows::core::{Error, Result, HSTRING};
 use windows::Win32::Foundation::{GlobalFree, E_FAIL, HANDLE, HGLOBAL, HWND};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard, RegisterClipboardFormatW,
-    SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
-use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
 struct Open;
@@ -92,3 +92,115 @@ pub fn clear_if_ours(hwnd: HWND, seq: u32) -> bool {
     }
 }
 
+/// Result of reading the clipboard.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Pasted {
+    Text(String),
+    /// No text on the clipboard.
+    Empty,
+    /// Text longer than the limit; not copied out of the clipboard.
+    TooLong,
+}
+
+/// Text from NUL-terminated UTF-16 clipboard data. Text longer than `max_bytes` (as UTF-8)
+/// is rejected; unpaired surrogates become U+FFFD.
+pub fn text_from_units(units: &[u16], max_bytes: usize) -> Pasted {
+    let len = units.iter().position(|&u| u == 0).unwrap_or(units.len());
+    if len == 0 {
+        return Pasted::Empty;
+    }
+    // every UTF-16 unit is at least one UTF-8 byte: reject before converting
+    if len > max_bytes {
+        return Pasted::TooLong;
+    }
+    let mut text = String::from_utf16_lossy(&units[..len]);
+    if text.len() > max_bytes {
+        qr_reader_rs::wipe::string(&mut text);
+        return Pasted::TooLong;
+    }
+    Pasted::Text(text)
+}
+
+/// Read the clipboard text once (CF_UNICODETEXT), at most `max_bytes` of UTF-8.
+pub fn read_text(hwnd: HWND, max_bytes: usize) -> Result<Pasted> {
+    unsafe {
+        if IsClipboardFormatAvailable(CF_UNICODETEXT.0 as u32).is_err() {
+            return Ok(Pasted::Empty);
+        }
+        let _guard = open(hwnd)?;
+        let Ok(h) = GetClipboardData(CF_UNICODETEXT.0 as u32) else { return Ok(Pasted::Empty) };
+        let g = HGLOBAL(h.0);
+        let p = GlobalLock(g) as *const u16;
+        if p.is_null() {
+            return Ok(Pasted::Empty);
+        }
+        // look at no more than the limit (+1 to detect overflow) and the allocation size
+        let avail = GlobalSize(g) / 2;
+        let n = avail.min(max_bytes + 1);
+        let mut copy = std::slice::from_raw_parts(p, n).to_vec();
+        let _ = GlobalUnlock(g);
+        let out = text_from_units(&copy, max_bytes);
+        qr_reader_rs::wipe::units(&mut copy);
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn units(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    #[test]
+    fn text_up_to_nul() {
+        assert_eq!(text_from_units(&units("Zm9v"), 100), Pasted::Text("Zm9v".into()));
+        let mut u = units("ab");
+        u.extend(units("cd")); // data after the first NUL is ignored
+        assert_eq!(text_from_units(&u, 100), Pasted::Text("ab".into()));
+        // no terminator at all: the whole buffer
+        assert_eq!(text_from_units(&[0x41, 0x42], 100), Pasted::Text("AB".into()));
+    }
+
+    #[test]
+    fn empty() {
+        assert_eq!(text_from_units(&[], 100), Pasted::Empty);
+        assert_eq!(text_from_units(&[0], 100), Pasted::Empty);
+    }
+
+    #[test]
+    fn limit_counts_utf8_bytes() {
+        assert_eq!(text_from_units(&units("abcd"), 4), Pasted::Text("abcd".into()));
+        assert_eq!(text_from_units(&units("abcde"), 4), Pasted::TooLong);
+        // 2 CJK characters are 6 UTF-8 bytes
+        assert_eq!(text_from_units(&units("中文"), 5), Pasted::TooLong);
+        assert_eq!(text_from_units(&units("中文"), 6), Pasted::Text("中文".into()));
+    }
+
+    #[test]
+    fn huge_input_is_rejected_without_converting() {
+        let big = vec![0x41u16; 10_000_000];
+        assert_eq!(text_from_units(&big, 16 * 1024), Pasted::TooLong);
+    }
+
+    #[test]
+    fn unpaired_surrogate_is_replaced() {
+        assert_eq!(text_from_units(&[0x41, 0xd800, 0x42, 0], 100), Pasted::Text("A\u{fffd}B".into()));
+    }
+
+    /// Overwrites the real clipboard: run by hand with `cargo test -- --ignored clipboard_round_trip`.
+    #[test]
+    #[ignore]
+    fn clipboard_round_trip() {
+        let hwnd = HWND(std::ptr::null_mut());
+        set_text(hwnd, "SGVsbG8=").unwrap();
+        assert_eq!(read_text(hwnd, 100).unwrap(), Pasted::Text("SGVsbG8=".into()));
+        assert_eq!(read_text(hwnd, 3).unwrap(), Pasted::TooLong);
+        unsafe {
+            let _g = open(hwnd).unwrap();
+            EmptyClipboard().unwrap();
+        }
+        assert_eq!(read_text(hwnd, 100).unwrap(), Pasted::Empty);
+    }
+}
