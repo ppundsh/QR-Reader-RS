@@ -74,6 +74,22 @@ const MIN_H: f32 = 440.0;
 const RADIUS: f32 = 8.0;
 
 const CLEAR_SECONDS: u32 = 30;
+
+/// Seconds left for a secret base64 candidate set: the first candidate starts a fresh
+/// countdown; switching keeps the running one, so switching never keeps a secret longer.
+fn secret_countdown(first: bool, left: Option<u32>) -> Option<u32> {
+    if first { Some(CLEAR_SECONDS) } else { left.or(Some(CLEAR_SECONDS)) }
+}
+
+/// Index of the candidate after `index` out of `len`, wrapping around.
+fn next_index(index: usize, len: usize) -> usize {
+    if len == 0 { 0 } else { (index + 1) % len }
+}
+
+/// A save may start only when no save dialog is open and there is data to save.
+fn may_begin_save(saving: bool, has_data: bool) -> bool {
+    !saving && has_data
+}
 const TIMER_COUNTDOWN: usize = 1;
 
 // ---- Segoe Fluent Icons / Segoe MDL2 Assets glyphs ----
@@ -1020,21 +1036,21 @@ impl App {
         a.kind = format!("Base64 · {}", a.kind);
         self.present(a);
         if secret {
-            self.secret_left = if first { Some(CLEAR_SECONDS) } else { left.or(Some(CLEAR_SECONDS)) };
+            self.secret_left = secret_countdown(first, left);
             self.start_timer();
         }
     }
 
     fn next_candidate(&mut self) {
         if let Some(v) = &mut self.b64 {
-            v.index = (v.index + 1) % v.texts.len();
+            v.index = next_index(v.index, v.texts.len());
         }
         self.show_candidate(false);
     }
 
     /// Start a save: a copy of the binary data (wiped by the caller) and the dialog title.
     fn begin_save(&mut self) -> Option<(Vec<u8>, &'static str)> {
-        if self.saving {
+        if !may_begin_save(self.saving, self.binary.is_some()) {
             return None;
         }
         let data = self.binary.clone()?;
@@ -2072,5 +2088,57 @@ mod tests {
         let l = layout(MIN_W, MIN_H);
         let b = status_buttons(&l, true, true, true);
         assert!(b.extra.unwrap().l >= l.status.l);
+    }
+}
+
+#[cfg(test)]
+mod state_tests {
+    use super::*;
+
+    #[test]
+    fn first_candidate_starts_a_fresh_countdown() {
+        assert_eq!(secret_countdown(true, None), Some(CLEAR_SECONDS));
+        assert_eq!(secret_countdown(true, Some(3)), Some(CLEAR_SECONDS));
+    }
+
+    #[test]
+    fn switching_candidates_keeps_the_running_countdown() {
+        assert_eq!(secret_countdown(false, Some(7)), Some(7));
+        assert_eq!(secret_countdown(false, Some(1)), Some(1));
+        // no countdown left (e.g. cleared by copying): start one, never leave a secret untimed
+        assert_eq!(secret_countdown(false, None), Some(CLEAR_SECONDS));
+    }
+
+    #[test]
+    fn repeated_switching_never_extends_the_countdown() {
+        let mut left = secret_countdown(true, None);
+        for _ in 0..100 {
+            left = left.map(|s| s - 1).filter(|&s| s > 0);
+            let next = secret_countdown(false, left);
+            if left.is_some() {
+                assert_eq!(next, left);
+            }
+            left = next;
+        }
+    }
+
+    #[test]
+    fn candidate_index_cycles() {
+        assert_eq!(next_index(0, 3), 1);
+        assert_eq!(next_index(1, 3), 2);
+        assert_eq!(next_index(2, 3), 0);
+        assert_eq!(next_index(0, 1), 0);
+        // no candidates: stay at 0 instead of dividing by zero
+        assert_eq!(next_index(0, 0), 0);
+        assert_eq!(next_index(5, 0), 0);
+    }
+
+    #[test]
+    fn save_starts_only_when_idle_with_data() {
+        assert!(may_begin_save(false, true));
+        // dialog already open: its modal loop must not start a second one
+        assert!(!may_begin_save(true, true));
+        assert!(!may_begin_save(false, false));
+        assert!(!may_begin_save(true, false));
     }
 }
