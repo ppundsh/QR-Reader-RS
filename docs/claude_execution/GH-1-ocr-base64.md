@@ -34,7 +34,7 @@
 ## 開發單元
 
 - [x] 0. `.dev-standards.json` + `scripts/run-checks.ps1`（clippy、test、cargo deny）
-- [ ] 1. U1 `normalize`／`decode` — 分工：A — 測試：RFC 4648 測試向量、空白、padding 省略／錯誤、非法字元、長度上限
+- [x] 1. U1 `normalize`／`decode` — 分工：A — 測試：RFC 4648 測試向量、空白、padding 省略／錯誤、非法字元、長度上限
 - [ ] 2. U2 `candidates` — 分工：A — 測試：聯集、排序、去重、4096 與時間上限、對抗性測試（不 panic、時限內結束）
 - [ ] 3. U3 `classify` — 分工：A — 測試：文字、多候選、二進位、無效、達上限
 - [ ] 4. U4 剪貼簿 `read_text` — 分工：A — 測試：Windows 上寫入後讀回、超過上限
@@ -59,9 +59,9 @@
 
 ## 換機交接（2026-12-18，桌電）
 
-- 目前單元：0
-- 下一步：U1
+- 目前單元：U2
+- 下一步：U2 candidates
 - 已知問題：無
 - 未提交的決定：無
 - 尚未實機驗證：全部
-- 測試狀態：main 上 clippy 與 27 個測試通過
+- 測試狀態：全套檢查通過（37 個測試，含 b64 的 10 個）
