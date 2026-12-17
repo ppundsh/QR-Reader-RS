@@ -45,6 +45,9 @@ gh attestation verify .\qr-reader-rs-<版本>-windows-x64.exe -R ppundsh/QR-Read
 | 複製全部 | 複製圖示或 `Ctrl+C` |
 | 只複製密鑰 | 內容含 `secret=` 時出現鑰匙圖示（`Ctrl+Shift+C`），只複製 `secret=` 到 `&` 之間的值；`%XX` 會解碼，`?secret=`／`&secret=` 優先於 `client_secret=` 之類 |
 | 清除結果 | 垃圾桶圖示或 `Delete`；同時清掉仍留在剪貼簿的複製內容 |
+| OCR base64 | 標題列的掃描器圖示：對掃描框內的畫面做一次離線文字辨識（Windows 內建 OCR），整段當 base64 解碼（忽略空白與換行）。容易認錯的字元（`0/O/o`、`1/l/I/i`、`5/S/s`、`8/B`、`2/Z/z`、`6/G`、`9/g/q`、`+/t`、`//l/I`）會依替換處數由少到多自動嘗試，最多 4096 種或 1 秒；有多種可讀解讀時用 `›` 切換 |
+| 貼上 base64 | 標題列的貼上圖示：讀取剪貼簿文字一次並整段解碼（不做字元替換），上限 16 KB |
+| 非文字結果 | 解出來不是 UTF-8 文字（或含控制字元）時不顯示內容，只顯示大小與「未經驗證」；磁片圖示以系統的「另存新檔」對話框存檔，不預設檔名或副檔名 |
 | 剪貼簿清除 | 30 秒後清除，只在內容仍是本程式放的時候 |
 | 密鑰自動清除 | `otpauth://` 或含 `secret=` 的內容顯示 30 秒後自動從畫面與記憶體清除；複製時倒數重新計算並與剪貼簿同步 |
 | 說明與 SBOM | `?` 或 `F1`。開啟時掃描框暫時關閉，面板使用整個視窗：使用說明＋本專案授權（GPL-3.0 全文）＋完整元件清單＋第三方授權全文，捲軸可拖曳 |
@@ -73,6 +76,8 @@ gh attestation verify .\qr-reader-rs-<版本>-windows-x64.exe -R ppundsh/QR-Read
 - 清除結果、密鑰到期、關閉程式時，解碼字串先以 0 覆寫再釋放；掃描執行緒只保留上一筆內容的雜湊值
 - `WDA_EXCLUDEFROMCAPTURE`：截圖、錄影、遠端畫面都看不到本視窗
 - 純 Rust 解碼器（`rqrr`），包在 `catch_unwind` 中；資料上限 8 KB、顯示上限 8000 字
+- base64：嚴格解碼（標準字母表、只接受標準寫法），輸入上限 16 KB；字元替換有次數與時間上限，最多保留 64 個文字候選；解出的文字與 QR 內容一樣經過上面的安全分析
+- 剪貼簿只在按下貼上時讀取一次，不監聽；OCR 文字、剪貼簿文字與解碼結果用完即以 0 覆寫
 - DLL 劫持防護：`d2d1.dll`／`dwrite.dll` 只從 System32 明確載入，其餘皆為 KnownDLLs；`SetDefaultDllDirectories(System32)`，並移除目前目錄搜尋
 - 程序緩解策略：禁止遠端／低完整性映像、優先 System32、停用舊式擴充點（AppInit_DLLs 等）、Heap 損毀即終止
 - 編譯：ASLR、高熵 ASLR、DEP、Control Flow Guard（MSVC）、靜態 CRT
@@ -117,11 +122,11 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1          
 powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  # 套用到所有 repo
 ```
 
-它會：找到 Gpg4win 的 `gpg.exe` 與 YubiKey 簽章槽的金鑰；設定 commit／tag 一律簽章（`gpg.format=openpgp`）；啟用 `.githooks/pre-push`（未用這把金鑰簽章的 commit／tag 拒絕推送，緊急時 `git push --no-verify`）；最後實際簽一次測試資料。建議再執行 `ykman openpgp keys set-touch sig on`，讓每次簽章都必須觸碰。
+它會：找到 Gpg4win 的 `gpg.exe` 與 YubiKey 簽章槽的金鑰；設定 commit／tag 一律簽章（`gpg.format=openpgp`）；啟用 `.githooks/pre-push`（未用這把金鑰簽章的 commit／tag 拒絕推送；`feature/`、`fix/`、`hotfix/` 工作分支的 commit 不檢查，tag 一律檢查；緊急時 `git push --no-verify`）；最後實際簽一次測試資料。建議再執行 `ykman openpgp keys set-touch sig on`，讓每次簽章都必須觸碰。
 
 ## 需求
 
-Windows 10 1809 以上；模糊背景與「不被截圖」需 Windows 10 2004 以上（Windows 11 皆可）。
+Windows 10 1809 以上；模糊背景與「不被截圖」需 Windows 10 2004 以上（Windows 11 皆可）。OCR 需要已安裝含「光學字元辨識」的語言（優先使用英文，否則使用 Windows 的使用者語言）。
 
 ## 專案結構
 
@@ -136,21 +141,25 @@ sbom.cdx.json         CycloneDX SBOM（自動產生）
 deny.toml             cargo-deny 規則（弱點、授權、禁用套件、來源）
 THIRD-PARTY-LICENSES.txt  第三方授權全文（自動產生，嵌入程式）
 licenses/rust-std/    Rust 標準函式庫授權（產生上面那份時使用）
-.githooks/pre-push    拒絕推送未簽章的 commit／tag
+.githooks/pre-push    拒絕推送未簽章的 commit／tag（工作分支的 commit 除外）
 assets/release-approvers.pub  可核准發布的 YubiKey 公鑰
 release.config.psd1   發布設定（repo、檔名、版號位置）
 src/analysis.rs       內容安全分析（平台無關，有單元測試）
 src/confusables.rs    同形字對照表
 src/punycode.rs       RFC 3492 解碼
 src/decode.rs         QR 解碼（rqrr）
+src/b64.rs            base64 解碼、OCR 易混淆字元替換、文字判定
 src/sbom.rs           SBOM 解析與一致性測試
 src/i18n.rs           介面語言（繁體中文／英文）
 src/win/mod.rs        視窗、Direct2D 繪製、操作
 src/win/capture.rs    掃描執行緒（擷取視窗後方畫面：解碼＋模糊背景）
-src/win/clipboard.rs  剪貼簿與 30 秒清除
+src/win/clipboard.rs  剪貼簿（寫入、30 秒清除、貼上時讀取）
+src/win/ocr.rs        離線 OCR（Windows.Media.Ocr）
+src/win/save.rs       另存新檔對話框
 src/win/hardening.rs  程序強化
 src/win/sys.rs        從 System32 載入 DLL
-scripts/              建置、發布、核准與 YubiKey 簽章設定腳本
+scripts/              建置、發布、核准與 YubiKey 簽章設定腳本；run-checks.ps1 為 dev-standards 全套檢查
+.dev-standards.json   dev-standards 專案設定
 docs/                 README 預覽圖
 ```
 

@@ -1,5 +1,7 @@
 #!/bin/sh
 # pre-push: refuse to push commits (and tags) that are not signed by the YubiKey.
+# Work branches (feature/*, fix/*, hotfix/*) are exempt for commits: they are not signed
+# (dev-standards); only the squash commit on main and the v* tags are. Tags are always checked.
 #   gpg.format=ssh      → signer must be listed in gpg.ssh.allowedSignersFile
 #                         (FIDO2 SSH signing; not used by this project's setup)
 #   gpg.format=openpgp  → good GnuPG signature made by user.signingkey (primary or subkey)
@@ -35,6 +37,11 @@ key_ok() {
 
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ "$local_sha" = "$z40" ] && continue                 # deleting a remote ref
+
+    case "$remote_ref" in
+    refs/heads/feature/* | refs/heads/fix/* | refs/heads/hotfix/*)
+        continue ;;                                    # unsigned work branch
+    esac
 
     case "$local_ref" in
     refs/tags/*)

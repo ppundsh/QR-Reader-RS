@@ -6,6 +6,8 @@
 //!
 //! Never touches the network.
 
+use super::ocr::{self, OcrError};
+use qr_reader_rs::b64::{self, Outcome};
 use qr_reader_rs::decode::{decode_gray, fit, Decoded};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -16,10 +18,12 @@ use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ, SRCCOPY,
 };
+use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_APP_RESULT: u32 = WM_APP + 1;
 pub const WM_APP_BG: u32 = WM_APP + 2;
+pub const WM_APP_OCR: u32 = WM_APP + 3;
 
 /// Background downscale factor (the blur hides the low resolution).
 const BG_DOWNSCALE: usize = 8;
@@ -48,6 +52,10 @@ pub struct State {
     pub result: Option<Vec<Decoded>>,
     /// Latest background, taken by the UI thread.
     pub bg: Option<Background>,
+    /// The UI asks for one OCR pass over the hole.
+    pub ocr_request: bool,
+    /// Decoded result of the last OCR request, taken by the UI thread.
+    pub ocr_result: Option<Result<Outcome, OcrError>>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -66,18 +74,35 @@ pub fn spawn(hwnd: HWND, shared: Shared) -> JoinHandle<()> {
     std::thread::Builder::new()
         .name("qr-scan".into())
         .spawn(move || {
+            // Windows.Media.Ocr needs the thread in an apartment
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
             // Only a hash of the last code is kept, never the content itself.
             let mut last: Option<u64> = None;
             let mut empty_streak = 0u32;
             let mut last_bg: u64 = 0;
             let mut tick: u64 = 0;
             loop {
-                let (win, hole, active, want_bg, quit) = {
-                    let s = shared.lock().unwrap_or_else(|e| e.into_inner());
-                    (s.window, s.hole, s.active, s.background, s.quit)
+                let (win, hole, active, want_bg, quit, want_ocr) = {
+                    let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    (s.window, s.hole, s.active, s.background, s.quit, std::mem::take(&mut s.ocr_request))
                 };
                 if quit {
                     break;
+                }
+                if want_ocr {
+                    // let DWM show the hole again first (the help panel may just have closed)
+                    std::thread::sleep(Duration::from_millis(100));
+                    // classify here, not on the UI thread: corrections may take up to TIME_LIMIT
+                    let r = ocr_hole(hole_on_screen(win, hole)).map(|mut text| {
+                        let o = b64::classify(&text, true);
+                        qr_reader_rs::wipe::string(&mut text);
+                        o
+                    });
+                    let stale = shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_result.replace(r);
+                    if let Some(Ok(mut o)) = stale {
+                        o.wipe();
+                    }
+                    post(WM_APP_OCR);
                 }
                 if !active {
                     std::thread::sleep(Duration::from_millis(250));
@@ -85,16 +110,7 @@ pub fn spawn(hwnd: HWND, shared: Shared) -> JoinHandle<()> {
                 }
                 tick += 1;
                 let decode_now = tick.is_multiple_of(2); // ~160 ms
-                let grab_rect = if want_bg {
-                    win
-                } else {
-                    RECT {
-                        left: win.left + hole.left,
-                        top: win.top + hole.top,
-                        right: win.left + hole.right,
-                        bottom: win.top + hole.bottom,
-                    }
-                };
+                let grab_rect = if want_bg { win } else { hole_on_screen(win, hole) };
                 if !(want_bg || decode_now) {
                     std::thread::sleep(TICK);
                     continue;
@@ -151,6 +167,24 @@ pub fn spawn(hwnd: HWND, shared: Shared) -> JoinHandle<()> {
             }
         })
         .expect("spawn scanner thread")
+}
+
+/// The hole in screen coordinates.
+fn hole_on_screen(win: RECT, hole: RECT) -> RECT {
+    RECT { left: win.left + hole.left, top: win.top + hole.top, right: win.left + hole.right, bottom: win.top + hole.bottom }
+}
+
+/// One OCR pass over the screen inside the hole (2 px inset, like the QR decoder).
+fn ocr_hole(r: RECT) -> Result<String, OcrError> {
+    let (mut px, w, h) = unsafe { grab(r) }.ok_or(OcrError::Failed)?;
+    let gray = crop_gray(&px, w, h, 2, 2, w as i32 - 4, h as i32 - 4);
+    qr_reader_rs::wipe::bytes(&mut px);
+    let (gray, gw, gh) = gray.ok_or(OcrError::Failed)?;
+    // shrink only when the OCR engine requires it: small text needs every pixel
+    let (mut gray, gw, gh) = if gw.max(gh) > ocr::max_dimension() { fit(gray, gw, gh) } else { (gray, gw, gh) };
+    let r = ocr::recognize(&gray, gw, gh);
+    qr_reader_rs::wipe::bytes(&mut gray);
+    r
 }
 
 /// Crop a BGRA buffer to an 8-bit greyscale sub-image.
@@ -272,4 +306,16 @@ unsafe fn grab(r: RECT) -> Option<(Vec<u8>, usize, usize)> {
     }
     ReleaseDC(None, screen);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hole_is_offset_by_the_window() {
+        let win = RECT { left: 100, top: 50, right: 500, bottom: 700 };
+        let hole = RECT { left: 12, top: 40, right: 388, bottom: 390 };
+        assert_eq!(hole_on_screen(win, hole), RECT { left: 112, top: 90, right: 488, bottom: 440 });
+    }
 }

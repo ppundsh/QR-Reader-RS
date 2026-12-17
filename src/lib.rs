@@ -4,6 +4,7 @@
 
 pub mod i18n;
 pub mod analysis;
+pub mod b64;
 pub mod confusables;
 pub mod decode;
 pub mod punycode;
