@@ -42,7 +42,7 @@
 - [x] 6. U6 OCR 請求流程 — 分工：A — 測試：實機
 - [x] 7. U7 UI — 分工：A — 測試：版面函式單元測試 + 實機
 - [x] 8. U8 另存新檔 — 分工：A — 測試：實機
-- [ ] 9. U9 README 中英文
+- [x] 9. U9 README 中英文
 - [ ] 全套測試（test-runner）
 - [ ] security-review、uiux-review
 - [ ] Code review（code-reviewer），🔴 清空

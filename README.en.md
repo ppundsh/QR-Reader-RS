@@ -45,6 +45,9 @@ The app is fully offline and has no auto-updater; check Releases for new version
 | Copy all | Copy icon or `Ctrl+C` |
 | Copy secret only | Key icon (`Ctrl+Shift+C`), shown when the content has `secret=`: copies only the value between `secret=` and `&`. `%XX` is decoded; `?secret=` / `&secret=` win over e.g. `client_secret=`. |
 | Clear result | Trash icon or `Delete`; also wipes the clipboard if it still holds what was copied. |
+| OCR base64 | Scanner icon in the title bar: one offline text recognition pass (built-in Windows OCR) over the scan area, decoded as base64 as a whole (spaces and line breaks ignored). Easily confused characters (`0/O/o`, `1/l/I/i`, `5/S/s`, `8/B`, `2/Z/z`, `6/G`, `9/g/q`, `+/t`, `//l/I`) are swapped automatically, fewest substitutions first, up to 4096 variants or 1 s; `›` switches between several readable readings. |
+| Paste base64 | Paste icon in the title bar: reads the clipboard text once and decodes it as a whole (no character swapping), 16 KB max. |
+| Non-text results | Data that is not UTF-8 text (or contains control characters) is not shown, only its size and “unverified”; the disk icon saves it through the system “Save as” dialog, with no default name or extension. |
 | Clipboard wipe | Cleared after 30 s – only if it still contains our content. |
 | Secret auto-clear | `otpauth://` or `secret=` content disappears from the screen and memory after 30 s; copying restarts the countdown in sync with the clipboard. |
 | Help & SBOM | `?` or `F1`. The scan area closes and the panel uses the whole window: usage notes, this project's license (full GPL-3.0 text), the full component list and all third-party license texts. The scrollbar can be dragged. |
@@ -73,6 +76,8 @@ The app is fully offline and has no auto-updater; check Releases for new version
 - Decoded strings are overwritten with zeros before being freed (clear, secret expiry, exit); the scanner thread keeps only a hash of the last code
 - `WDA_EXCLUDEFROMCAPTURE`: screenshots, recordings and remote viewers cannot see the window
 - Pure-Rust decoder (`rqrr`) wrapped in `catch_unwind`; payload capped at 8 KB, display at 8 000 characters
+- base64: strict decoding (standard alphabet, canonical form only), input capped at 16 KB; character swapping is limited in count and time and keeps at most 64 text readings; decoded text goes through the same security analysis as QR content
+- The clipboard is read only when Paste is clicked, once, and never monitored; OCR text, clipboard text and decoded data are overwritten with zeros after use
 - DLL hijacking: `d2d1.dll` / `dwrite.dll` are loaded explicitly from System32; everything else is a KnownDLL; `SetDefaultDllDirectories(System32)`, current directory removed from the search path
 - Process mitigations: no remote / low-integrity images, prefer System32, legacy extension points (AppInit_DLLs …) disabled, terminate on heap corruption
 - Build: ASLR, high-entropy ASLR, DEP, Control Flow Guard (MSVC), static CRT
@@ -121,7 +126,7 @@ It finds Gpg4win's `gpg.exe` and the key in the YubiKey's signature slot; signs 
 
 ## Requirements
 
-Windows 10 1809 or later. The frosted background and capture exclusion need Windows 10 2004 or later (any Windows 11).
+Windows 10 1809 or later. The frosted background and capture exclusion need Windows 10 2004 or later (any Windows 11). OCR needs a language with optical character recognition installed (English preferred, otherwise the Windows user languages).
 
 ## Project layout
 
@@ -143,14 +148,18 @@ src/analysis.rs       content security analysis (platform independent, unit test
 src/confusables.rs    look-alike character table
 src/punycode.rs       RFC 3492 decoder
 src/decode.rs         QR decoding (rqrr)
+src/b64.rs            base64 decoding, OCR confusable swapping, text check
 src/sbom.rs           SBOM parsing + consistency test
 src/i18n.rs           language selection (Traditional Chinese / English)
 src/win/mod.rs        window, Direct2D drawing, input
 src/win/capture.rs    scanner thread (captures behind the window: decoding + blurred background)
-src/win/clipboard.rs  clipboard and 30 s wipe
+src/win/clipboard.rs  clipboard (write, 30 s wipe, read on paste)
+src/win/ocr.rs        offline OCR (Windows.Media.Ocr)
+src/win/save.rs       save-as dialog
 src/win/hardening.rs  process hardening
 src/win/sys.rs        loading DLLs from System32
-scripts/              build, release, approval and YubiKey signing scripts
+scripts/              build, release, approval and YubiKey signing scripts; run-checks.ps1 is the dev-standards full check
+.dev-standards.json   dev-standards project settings
 docs/                 README previews
 ```
 
