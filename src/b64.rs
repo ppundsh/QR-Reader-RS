@@ -60,6 +60,110 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Characters OCR confuses with each other. A character's alternatives are the union of
+/// every group it belongs to (e.g. `l` → `1 I i /`).
+pub const CONFUSION_GROUPS: &[&str] = &["0Oo", "1lIi", "5Ss", "8B", "2Zz", "6G", "9gq", "+t", "/lI"];
+/// Most candidate strings tried for one input (the original included).
+pub const MAX_CANDIDATES: usize = 4096;
+/// Most time spent trying candidates for one input.
+pub const TIME_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Characters `c` may have been misread from, in `CONFUSION_GROUPS` order, without `c`.
+pub fn alternatives(c: u8) -> Vec<u8> {
+    let mut out = Vec::new();
+    for g in CONFUSION_GROUPS.iter().map(|g| g.as_bytes()).filter(|g| g.contains(&c)) {
+        for &a in g {
+            if a != c && !out.contains(&a) {
+                out.push(a);
+            }
+        }
+    }
+    out
+}
+
+/// Outcome of `for_each_candidate`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Walk {
+    /// Candidate strings visited (the original included).
+    pub visited: usize,
+    /// Every candidate was visited (no limit was hit).
+    pub complete: bool,
+}
+
+/// Visit `s` and then every variant with confusable characters swapped: first all variants
+/// with 1 substitution, then 2, and so on. Each variant is visited once. Stops after `max`
+/// visits or once `deadline` has passed; the original is always visited. Only ASCII
+/// characters are substituted, so every visited string is valid UTF-8.
+pub fn for_each_candidate(s: &str, max: usize, deadline: std::time::Instant, mut visit: impl FnMut(&str)) -> Walk {
+    let orig = s.as_bytes();
+    let mut buf = orig.to_vec();
+    // (position, alternatives) of every confusable character
+    let slots: Vec<(usize, Vec<u8>)> = orig
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &b)| {
+            let a = alternatives(b);
+            (!a.is_empty()).then_some((i, a))
+        })
+        .collect();
+    visit(s);
+    let mut visited = 1;
+    let n = slots.len();
+    for k in 1..=n {
+        // positions to substitute: combinations of k slots, in lexicographic order
+        let mut comb: Vec<usize> = (0..k).collect();
+        'combinations: loop {
+            // which alternative each chosen slot takes; the last slot varies fastest
+            let mut digit = vec![0usize; k];
+            'digits: loop {
+                if visited >= max || std::time::Instant::now() >= deadline {
+                    return Walk { visited, complete: false };
+                }
+                for (&c, &d) in comb.iter().zip(&digit) {
+                    let (pos, alts) = &slots[c];
+                    buf[*pos] = alts[d];
+                }
+                // only ASCII bytes were replaced by ASCII bytes, so this is always Ok
+                if let Ok(t) = std::str::from_utf8(&buf) {
+                    visit(t);
+                }
+                visited += 1;
+                for &c in &comb {
+                    let pos = slots[c].0;
+                    buf[pos] = orig[pos];
+                }
+                let mut j = k;
+                loop {
+                    if j == 0 {
+                        break 'digits;
+                    }
+                    j -= 1;
+                    digit[j] += 1;
+                    if digit[j] < slots[comb[j]].1.len() {
+                        break;
+                    }
+                    digit[j] = 0;
+                }
+            }
+            let mut i = k;
+            loop {
+                if i == 0 {
+                    break 'combinations;
+                }
+                i -= 1;
+                if comb[i] < n - k + i {
+                    comb[i] += 1;
+                    for t in i + 1..k {
+                        comb[t] = comb[t - 1] + 1;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    Walk { visited, complete: true }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -157,5 +261,117 @@ mod tests {
             let _ = normalize(s);
         }
         assert_eq!(decode(&long).map(|v| v.len()), Some(MAX_INPUT / 4 * 3));
+    }
+}
+
+#[cfg(test)]
+mod candidate_tests {
+    use super::*;
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    fn collect(s: &str, max: usize) -> (Vec<String>, Walk) {
+        let mut v = Vec::new();
+        let w = for_each_candidate(s, max, far(), |c| v.push(c.to_string()));
+        (v, w)
+    }
+
+    #[test]
+    fn alternatives_are_the_union_of_groups() {
+        assert_eq!(alternatives(b'l'), b"1Ii/".to_vec());
+        assert_eq!(alternatives(b'I'), b"1li/".to_vec());
+        assert_eq!(alternatives(b'/'), b"lI".to_vec());
+        assert_eq!(alternatives(b'o'), b"0O".to_vec());
+        assert_eq!(alternatives(b'+'), b"t".to_vec());
+        assert_eq!(alternatives(b't'), b"+".to_vec());
+        assert_eq!(alternatives(b'B'), b"8".to_vec());
+        assert!(alternatives(b'A').is_empty());
+        assert!(alternatives(b'=').is_empty());
+        assert!(alternatives(0xff).is_empty());
+    }
+
+    #[test]
+    fn groups_are_symmetric() {
+        for c in 0..=255u8 {
+            for a in alternatives(c) {
+                assert!(alternatives(a).contains(&c), "{} -> {}", c as char, a as char);
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_confusable_visits_only_the_original() {
+        let (v, w) = collect("AAAA", MAX_CANDIDATES);
+        assert_eq!(v, ["AAAA"]);
+        assert_eq!(w, Walk { visited: 1, complete: true });
+    }
+
+    #[test]
+    fn fewest_substitutions_first() {
+        let (v, w) = collect("oS", MAX_CANDIDATES);
+        assert_eq!(v, ["oS", "0S", "OS", "o5", "os", "05", "0s", "O5", "Os"]);
+        assert_eq!(w, Walk { visited: 9, complete: true });
+    }
+
+    #[test]
+    fn count_is_the_product_and_unique() {
+        // A Z l o : (1) * (3) * (5) * (3) = 45 variants
+        let (v, w) = collect("AZlo", MAX_CANDIDATES);
+        assert_eq!(v.len(), 45);
+        assert!(w.complete);
+        assert_eq!(v.iter().collect::<HashSet<_>>().len(), v.len());
+        assert_eq!(v[0], "AZlo");
+        assert!(v.iter().all(|c| c.len() == 4 && c.starts_with('A')));
+    }
+
+    #[test]
+    fn max_limit_stops_the_walk() {
+        let (v, w) = collect(&"l".repeat(16), 100);
+        assert_eq!(v.len(), 100);
+        assert_eq!(w, Walk { visited: 100, complete: false });
+        // the limit exactly reached by a complete walk still counts as complete
+        let (_, w) = collect("oS", 9);
+        assert_eq!(w, Walk { visited: 9, complete: true });
+    }
+
+    #[test]
+    fn past_deadline_still_visits_the_original() {
+        let mut v = Vec::new();
+        let w = for_each_candidate("lo", MAX_CANDIDATES, Instant::now() - Duration::from_millis(1), |c| v.push(c.to_string()));
+        assert_eq!(v, ["lo"]);
+        assert_eq!(w, Walk { visited: 1, complete: false });
+    }
+
+    #[test]
+    fn non_ascii_is_kept_and_output_stays_utf8() {
+        let (v, w) = collect("ｌo🙂", MAX_CANDIDATES);
+        assert_eq!(v, ["ｌo🙂", "ｌ0🙂", "ｌO🙂"]);
+        assert!(w.complete);
+    }
+
+    #[test]
+    fn empty_input() {
+        let (v, w) = collect("", MAX_CANDIDATES);
+        assert_eq!(v, [""]);
+        assert_eq!(w, Walk { visited: 1, complete: true });
+    }
+
+    #[test]
+    fn adversarial_all_confusable_input_is_bounded() {
+        let start = Instant::now();
+        for s in ["l".repeat(MAX_INPUT), "0Oo1lIi5Ss8B2Zz6G9gq+t/".repeat(MAX_INPUT / 23), "=".repeat(MAX_INPUT)] {
+            let mut n = 0usize;
+            let w = for_each_candidate(&s, MAX_CANDIDATES, Instant::now() + TIME_LIMIT, |c| {
+                assert_eq!(c.len(), s.len());
+                n += 1;
+            });
+            assert_eq!(w.visited, n);
+            assert!(n <= MAX_CANDIDATES);
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "took {:?}", start.elapsed());
     }
 }

@@ -35,7 +35,7 @@
 
 - [x] 0. `.dev-standards.json` + `scripts/run-checks.ps1`（clippy、test、cargo deny）
 - [x] 1. U1 `normalize`／`decode` — 分工：A — 測試：RFC 4648 測試向量、空白、padding 省略／錯誤、非法字元、長度上限
-- [ ] 2. U2 `candidates` — 分工：A — 測試：聯集、排序、去重、4096 與時間上限、對抗性測試（不 panic、時限內結束）
+- [x] 2. U2 `candidates` — 分工：A — 測試：聯集、排序、去重、4096 與時間上限、對抗性測試（不 panic、時限內結束）
 - [ ] 3. U3 `classify` — 分工：A — 測試：文字、多候選、二進位、無效、達上限
 - [ ] 4. U4 剪貼簿 `read_text` — 分工：A — 測試：Windows 上寫入後讀回、超過上限
 - [ ] 5. U5 OCR 包裝 — 分工：A — 測試：BGRA 轉換函式；OCR 本身做實機驗證
@@ -55,13 +55,14 @@
 |---|---|---|
 | 2026-12-18 | 不加 base64 crate，自行實作 | 避免更新 SBOM、授權聲明、cargo-deny |
 | 2026-12-18 | `check` 不含 `cargo fmt --check` | 既有程式碼未以 rustfmt 排版（main 上有 143 處差異）；重新排版超出範圍 |
+| 2026-12-18 | 候選展開改為走訪（callback）而非收集成清單 | 16 KiB 輸入 × 4096 個候選若全部存下會用到約 64 MB；改為逐一產生並當場檢查 |
 | 2026-12-18 | `.dev-standards.json` 的 `ci` 欄位不設 | 專案有 GitHub CI（`ci.yml`），合併前看 CI 結果 |
 
 ## 換機交接（2026-12-18，桌電）
 
-- 目前單元：U2
-- 下一步：U2 candidates
+- 目前單元：U3
+- 下一步：U3 classify
 - 已知問題：無
 - 未提交的決定：無
 - 尚未實機驗證：全部
-- 測試狀態：全套檢查通過（37 個測試，含 b64 的 10 個）
+- 測試狀態：全套檢查通過（47 個測試，含 b64 的 20 個）
