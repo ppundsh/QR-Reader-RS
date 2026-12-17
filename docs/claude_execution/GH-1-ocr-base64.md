@@ -40,8 +40,8 @@
 - [x] 4. U4 剪貼簿 `read_text` — 分工：A — 測試：Windows 上寫入後讀回、超過上限
 - [x] 5. U5 OCR 包裝 — 分工：A — 測試：BGRA 轉換函式；OCR 本身做實機驗證
 - [x] 6. U6 OCR 請求流程 — 分工：A — 測試：實機
-- [ ] 7. U7 UI — 分工：A — 測試：版面函式單元測試 + 實機
-- [ ] 8. U8 另存新檔 — 分工：A — 測試：實機
+- [x] 7. U7 UI — 分工：A — 測試：版面函式單元測試 + 實機
+- [x] 8. U8 另存新檔 — 分工：A — 測試：實機
 - [ ] 9. U9 README 中英文
 - [ ] 全套測試（test-runner）
 - [ ] security-review、uiux-review

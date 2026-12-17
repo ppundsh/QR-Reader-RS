@@ -168,11 +168,10 @@ fn hole_on_screen(win: RECT, hole: RECT) -> RECT {
 
 /// One OCR pass over the screen inside the hole (2 px inset, like the QR decoder).
 fn ocr_hole(r: RECT) -> Result<String, OcrError> {
-    let failed = || OcrError::Failed(windows::core::Error::from(windows::Win32::Foundation::E_FAIL));
-    let (mut px, w, h) = unsafe { grab(r) }.ok_or_else(failed)?;
+    let (mut px, w, h) = unsafe { grab(r) }.ok_or(OcrError::Failed)?;
     let gray = crop_gray(&px, w, h, 2, 2, w as i32 - 4, h as i32 - 4);
     qr_reader_rs::wipe::bytes(&mut px);
-    let (gray, gw, gh) = gray.ok_or_else(failed)?;
+    let (gray, gw, gh) = gray.ok_or(OcrError::Failed)?;
     let (mut gray, gw, gh) = fit(gray, gw, gh);
     let r = ocr::recognize(&gray, gw, gh);
     qr_reader_rs::wipe::bytes(&mut gray);

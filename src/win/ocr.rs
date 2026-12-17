@@ -2,7 +2,6 @@
 //! Must run on a thread that has joined the multithreaded apartment.
 
 use windows::core::HSTRING;
-use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Globalization::Language;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
@@ -12,7 +11,8 @@ use windows::Storage::Streams::DataWriter;
 pub enum OcrError {
     /// No OCR language pack for en-US or the user's languages.
     NoEngine,
-    Failed(windows::core::Error),
+    /// The image was rejected or recognition failed.
+    Failed,
 }
 
 /// 8-bit greyscale to opaque BGRA.
@@ -34,14 +34,13 @@ fn engine() -> Option<OcrEngine> {
 
 /// Recognise the text in a greyscale image (`w * h` bytes).
 pub fn recognize(gray: &[u8], w: usize, h: usize) -> Result<String, OcrError> {
-    let invalid = || OcrError::Failed(windows::core::Error::from(E_INVALIDARG));
     // validate here: SoftwareBitmap must never read past the buffer
     if w == 0 || h == 0 || w.checked_mul(h) != Some(gray.len()) {
-        return Err(invalid());
+        return Err(OcrError::Failed);
     }
-    let max = OcrEngine::MaxImageDimension().map_err(OcrError::Failed)? as usize;
+    let max = OcrEngine::MaxImageDimension().map_err(|_| OcrError::Failed)? as usize;
     if w > max || h > max {
-        return Err(invalid());
+        return Err(OcrError::Failed);
     }
     let engine = engine().ok_or(OcrError::NoEngine)?;
     let mut bgra = gray_to_bgra(gray);
@@ -55,7 +54,7 @@ pub fn recognize(gray: &[u8], w: usize, h: usize) -> Result<String, OcrError> {
         Ok(text.to_string_lossy())
     })();
     qr_reader_rs::wipe::bytes(&mut bgra);
-    result.map_err(OcrError::Failed)
+    result.map_err(|_| OcrError::Failed)
 }
 
 #[cfg(test)]
@@ -104,7 +103,7 @@ mod tests {
             let wide: Vec<u16> = text.encode_utf16().collect();
             let _ = TextOutW(dc, 20, 20, &wide);
             let px = std::slice::from_raw_parts(bits as *const u8, w * h * 4);
-            let gray = px.chunks_exact(4).map(|p| p[1]).collect();
+            let gray = px.as_chunks::<4>().0.iter().map(|p| p[1]).collect();
             SelectObject(dc, oldf);
             SelectObject(dc, old);
             let _ = DeleteObject(font.into());

@@ -11,10 +11,14 @@ mod capture;
 mod clipboard;
 mod hardening;
 mod ocr;
+mod save;
 mod sys;
 mod theme;
 
-use capture::{WM_APP_BG, WM_APP_RESULT};
+use capture::{WM_APP_BG, WM_APP_OCR, WM_APP_RESULT};
+use clipboard::Pasted;
+use ocr::OcrError;
+use qr_reader_rs::b64::{self, Outcome};
 use qr_reader_rs::analysis::{analyze, Analysis, Severity};
 use qr_reader_rs::i18n::Lang;
 use qr_reader_rs::tr;
@@ -85,12 +89,18 @@ const IC_WARN: &str = "\u{E7BA}";
 const IC_OK: &str = "\u{E930}";
 const IC_KEY: &str = "\u{E8D7}";
 const IC_CLEAR: &str = "\u{E74D}";
+const IC_OCR: &str = "\u{E8FE}";
+const IC_PASTE: &str = "\u{E77F}";
+const IC_SAVE: &str = "\u{E74E}";
+const IC_NEXT: &str = "\u{E76C}";
 
 const HELP_LINES_ZH: &[&str] = &[
     "• 拖曳視窗，讓 QR Code 落在中間的透明框內，會自動辨識。",
     "• 複製圖示（Ctrl+C）複製全部；鑰匙圖示（Ctrl+Shift+C）只複製 secret= 到 & 之間的密鑰；垃圾桶（Delete）清除結果。",
     "• 剪貼簿 30 秒後自動清除（你若複製了別的內容則不會動它），不進入 Win+V 歷程與雲端剪貼簿。密鑰類內容顯示 30 秒後也會自動清除。",
     "• 網址含仿冒字元（例如西里爾字母 а 冒充英文 a）、@ 偽裝、危險協定、隱藏字元等，會以紅框標示並說明。",
+    "• 掃描器圖示（OCR）辨識透明框內的 base64 文字並解碼；容易認錯的字元（如 0/O、1/l）會自動替換嘗試，有多種可能時用 › 切換。",
+    "• 貼上圖示讀取剪貼簿文字一次，當作 base64 解碼。不是文字的結果不顯示，可用磁片圖示另存檔案（內容未經驗證）。",
     "• 完全離線：不連網、不開啟連結、不執行任何內容。",
     "• 說明開啟時掃描暫停，按 Esc、F1 或 ? 關閉後繼續。",
 ];
@@ -100,6 +110,8 @@ const HELP_LINES_EN: &[&str] = &[
     "• Copy icon (Ctrl+C) copies everything; key icon (Ctrl+Shift+C) copies only the secret between secret= and &; trash icon (Delete) clears the result.",
     "• The clipboard is wiped after 30 s (unless you copied something else meanwhile) and stays out of Win+V history and the cloud clipboard. Secrets also disappear from the screen after 30 s.",
     "• URLs with look-alike characters (e.g. Cyrillic а posing as Latin a), @ tricks, dangerous schemes or hidden characters get a red frame and an explanation.",
+    "• Scanner icon (OCR) reads base64 text in the transparent area and decodes it; easily confused characters (e.g. 0/O, 1/l) are swapped automatically, and › switches between several readings.",
+    "• Paste icon reads the clipboard text once and decodes it as base64. Results that are not text are not shown; the disk icon saves them to a file (content unverified).",
     "• Fully offline: no network access, nothing is opened or executed.",
     "• Scanning pauses while help is open; press Esc, F1 or ? to close it.",
 ];
@@ -114,6 +126,10 @@ enum Hit {
     Copy,
     CopySecret,
     Clear,
+    Ocr,
+    Paste,
+    NextCandidate,
+    Save,
     Card,
     CardScroll,
     HelpPanel,
@@ -179,6 +195,8 @@ struct Layout {
     w: f32,
     h: f32,
     hole: R,
+    ocr: R,
+    paste: R,
     help: R,
     pin: R,
     min: R,
@@ -191,34 +209,64 @@ struct Layout {
 
 fn layout(w: f32, h: f32) -> Layout {
     // narrower caption buttons when the window is narrow
-    let (bw, sw) = if w < 300.0 { (36.0, 32.0) } else { (46.0, 40.0) };
+    let (bw, sw) = if w < 300.0 { (36.0, 30.0) } else { (46.0, 40.0) };
     let close = R::new(w - bw, 0.0, w, TITLE_H);
     let min = R::new(close.l - bw, 0.0, close.l, TITLE_H);
     let pin = R::new(min.l - sw, 0.0, min.l, TITLE_H);
     let help = R::new(pin.l - sw, 0.0, pin.l, TITLE_H);
+    let paste = R::new(help.l - sw, 0.0, help.l, TITLE_H);
+    let ocr = R::new(paste.l - sw, 0.0, paste.l, TITLE_H);
     let hole = R::new(MARGIN, TITLE_H, w - MARGIN, (h - PANEL_H).max(TITLE_H + 40.0));
     let status = R::new(MARGIN, hole.b + 10.0, w - MARGIN, hole.b + 42.0);
     let copy = R::new(status.r - 40.0, status.t, status.r, status.b);
     let card = R::new(MARGIN, status.b + 8.0, w - MARGIN, h - MARGIN);
     // while help is open the hole is closed and the panel uses the whole window
     let help_panel = R::new(MARGIN, TITLE_H + 4.0, w - MARGIN, h - MARGIN);
-    Layout { w, h, hole, help, pin, min, close, status, copy, card, help_panel }
+    Layout { w, h, hole, ocr, paste, help, pin, min, close, status, copy, card, help_panel }
 }
 
-/// Status-row buttons right of the label: (secret, clear), present only when usable.
-fn status_buttons(l: &Layout, has_result: bool, has_secret: bool) -> (Option<R>, Option<R>) {
+/// The app icon (10..36) is drawn only when it does not collide with the title buttons.
+fn show_app_icon(l: &Layout) -> bool {
+    l.ocr.l >= 40.0
+}
+
+/// Status-row buttons right of the label, present only when usable. `extra` is the
+/// next-candidate or save button of a base64 result.
+#[derive(Clone, Copy, Default)]
+struct StatusButtons {
+    secret: Option<R>,
+    clear: Option<R>,
+    extra: Option<R>,
+}
+
+impl StatusButtons {
+    /// Left edge of the leftmost button (or of the copy button).
+    fn left(&self, l: &Layout) -> f32 {
+        self.extra.or(self.clear).or(self.secret).map(|r| r.l).unwrap_or(l.copy.l)
+    }
+}
+
+fn status_buttons(l: &Layout, has_result: bool, has_secret: bool, has_extra: bool) -> StatusButtons {
     if !has_result {
-        return (None, None);
+        return StatusButtons::default();
     }
     let step = 38.0;
     let mut x = l.copy.l;
-    let secret = has_secret.then(|| {
+    let mut next = || {
         x -= step;
         R::new(x, l.copy.t, x + step - 2.0, l.copy.b)
-    });
-    x -= step;
-    let clear = Some(R::new(x, l.copy.t, x + step - 2.0, l.copy.b));
-    (secret, clear)
+    };
+    let secret = has_secret.then(&mut next);
+    let clear = Some(next());
+    let extra = has_extra.then(&mut next);
+    StatusButtons { secret, clear, extra }
+}
+
+/// Text candidates of a decoded base64 input.
+struct B64View {
+    texts: Vec<String>,
+    index: usize,
+    complete: bool,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -492,6 +540,13 @@ struct App {
     secret_left: Option<u32>,
     shared: capture::Shared,
     worker: Option<std::thread::JoinHandle<()>>,
+    /// Decoded base64 text candidates; `current` shows the selected one.
+    b64: Option<B64View>,
+    /// Decoded base64 that is not text (shown only as a size, saved on request).
+    binary: Option<Vec<u8>>,
+    /// One-line message in the status row (OCR / paste / save outcome).
+    notice: Option<String>,
+    ocr_busy: bool,
 }
 
 impl App {
@@ -533,6 +588,10 @@ impl App {
             secret_left: None,
             shared,
             worker,
+            b64: None,
+            binary: None,
+            notice: None,
+            ocr_busy: false,
         })
     }
 
@@ -613,7 +672,14 @@ impl App {
 
     fn hit(&self, x: f32, y: f32) -> Hit {
         let l = self.layout();
-        for (h, r) in [(Hit::Help, l.help), (Hit::Pin, l.pin), (Hit::Min, l.min), (Hit::Close, l.close)] {
+        for (h, r) in [
+            (Hit::Ocr, l.ocr),
+            (Hit::Paste, l.paste),
+            (Hit::Help, l.help),
+            (Hit::Pin, l.pin),
+            (Hit::Min, l.min),
+            (Hit::Close, l.close),
+        ] {
             if r.contains(x, y) {
                 return h;
             }
@@ -627,12 +693,15 @@ impl App {
         if l.copy.contains(x, y) {
             return Hit::Copy;
         }
-        let (secret, clear) = self.status_buttons(&l);
-        if secret.is_some_and(|r| r.contains(x, y)) {
+        let b = self.status_buttons(&l);
+        if b.secret.is_some_and(|r| r.contains(x, y)) {
             return Hit::CopySecret;
         }
-        if clear.is_some_and(|r| r.contains(x, y)) {
+        if b.clear.is_some_and(|r| r.contains(x, y)) {
             return Hit::Clear;
+        }
+        if b.extra.is_some_and(|r| r.contains(x, y)) {
+            return if self.binary.is_some() { Hit::Save } else { Hit::NextCandidate };
         }
         if self.current.is_some() && self.card_sb.is_some_and(|sb| sb.track.contains(x, y)) {
             return Hit::CardScroll;
@@ -643,9 +712,14 @@ impl App {
         Hit::None
     }
 
-    fn status_buttons(&self, l: &Layout) -> (Option<R>, Option<R>) {
+    fn status_buttons(&self, l: &Layout) -> StatusButtons {
         let has_secret = self.current.as_ref().is_some_and(|a| a.secret.is_some());
-        status_buttons(l, self.current.is_some(), has_secret)
+        let has_extra = self.binary.is_some() || self.b64.as_ref().is_some_and(|v| v.texts.len() > 1);
+        status_buttons(l, self.has_result(), has_secret, has_extra)
+    }
+
+    fn has_result(&self) -> bool {
+        self.current.is_some() || self.binary.is_some()
     }
 
     fn nc_hit_test(&self, lp: LPARAM) -> LRESULT {
@@ -656,7 +730,7 @@ impl App {
         let (w, h) = self.client_px();
         let s = self.scale();
         let hit = self.hit(pt.x as f32 / s, pt.y as f32 / s);
-        if matches!(hit, Hit::Help | Hit::Pin | Hit::Min | Hit::Close) && pt.y > 2 {
+        if matches!(hit, Hit::Ocr | Hit::Paste | Hit::Help | Hit::Pin | Hit::Min | Hit::Close) && pt.y > 2 {
             return LRESULT(HTCLIENT as isize);
         }
         let b = (6.0 * s) as i32;
@@ -701,6 +775,10 @@ impl App {
                 Hit::Copy => self.copy(false),
                 Hit::CopySecret => self.copy(true),
                 Hit::Clear => self.clear_result(),
+                Hit::Ocr => self.start_ocr(),
+                Hit::Paste => self.paste(),
+                Hit::NextCandidate => self.next_candidate(),
+                Hit::Save => self.save_binary(),
                 _ => {}
             }
         }
@@ -753,6 +831,8 @@ impl App {
         if let Some(mut a) = self.current.take() {
             a.scrub();
         }
+        self.drop_b64();
+        self.notice = None;
         self.secret_left = None;
         self.extra = 0;
         self.scroll = 0.0;
@@ -795,22 +875,140 @@ impl App {
         let found = self.shared.lock().unwrap_or_else(|e| e.into_inner()).result.take();
         if let Some(found) = found {
             if let Some(first) = found.first() {
-                if let Some(mut old) = self.current.take() {
-                    old.scrub();
-                }
+                self.drop_b64();
+                self.notice = None;
                 let a = analyze(&first.text, first.invalid_utf8, self.lang);
-                self.secret_left = a.is_secret.then_some(CLEAR_SECONDS);
-                if a.is_secret {
-                    self.start_timer();
-                }
-                self.current = Some(a);
+                self.present(a);
                 self.extra = found.len() - 1;
-                self.scroll = 0.0;
-                self.invalidate();
             }
             for mut d in found {
                 qr_reader_rs::analysis::scrub(&mut d.text);
             }
+        }
+    }
+
+    /// Show `a` as the current result (replacing and wiping the previous one).
+    fn present(&mut self, a: Analysis) {
+        if let Some(mut old) = self.current.take() {
+            old.scrub();
+        }
+        self.secret_left = a.is_secret.then_some(CLEAR_SECONDS);
+        if a.is_secret {
+            self.start_timer();
+        }
+        self.current = Some(a);
+        self.extra = 0;
+        self.scroll = 0.0;
+        self.invalidate();
+    }
+
+    /// Wipe decoded base64 candidates and binary data.
+    fn drop_b64(&mut self) {
+        if let Some(mut v) = self.b64.take() {
+            for t in &mut v.texts {
+                qr_reader_rs::wipe::string(t);
+            }
+        }
+        if let Some(mut b) = self.binary.take() {
+            qr_reader_rs::wipe::bytes(&mut b);
+        }
+    }
+
+    fn set_notice(&mut self, zh: &str, en: &str) {
+        self.notice = Some(self.lang.pick(zh, en).to_string());
+        self.invalidate();
+    }
+
+    /// Ask the scanner thread for one OCR pass over the hole.
+    fn start_ocr(&mut self) {
+        if self.help {
+            self.set_help(false);
+        }
+        if self.ocr_busy {
+            return;
+        }
+        self.ocr_busy = true;
+        self.notice = None;
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_request = true;
+        self.invalidate();
+    }
+
+    fn take_ocr(&mut self) {
+        let Some(r) = self.shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_result.take() else { return };
+        self.ocr_busy = false;
+        match r {
+            Ok(mut text) => {
+                self.show_b64(&text, true);
+                qr_reader_rs::wipe::string(&mut text);
+            }
+            Err(OcrError::NoEngine) => self.set_notice(
+                "沒有可用的 OCR 語言套件（Windows 設定 › 語言 › 新增英文並安裝「光學字元辨識」）",
+                "No OCR language pack (Windows Settings › Language › add English with optical character recognition)",
+            ),
+            Err(OcrError::Failed) => self.set_notice("OCR 失敗，請再試一次", "OCR failed, please try again"),
+        }
+    }
+
+    /// Read the clipboard text once and decode it as base64.
+    fn paste(&mut self) {
+        if self.help {
+            self.set_help(false);
+        }
+        match clipboard::read_text(self.hwnd, b64::MAX_INPUT) {
+            Ok(Pasted::Text(mut t)) => {
+                self.show_b64(&t, false);
+                qr_reader_rs::wipe::string(&mut t);
+            }
+            Ok(Pasted::Empty) => self.set_notice("剪貼簿沒有文字", "No text on the clipboard"),
+            Ok(Pasted::TooLong) => self.set_notice("剪貼簿文字太長（上限 16 KB）", "Clipboard text too long (16 KB max)"),
+            Err(_) => self.set_notice("無法讀取剪貼簿", "Cannot read the clipboard"),
+        }
+    }
+
+    /// Decode `raw` as base64 (with OCR corrections when `correct`) and show the outcome.
+    fn show_b64(&mut self, raw: &str, correct: bool) {
+        self.clear_result();
+        match b64::classify(raw, correct) {
+            Outcome::Texts { texts, complete } => {
+                self.b64 = Some(B64View { texts, index: 0, complete });
+                self.show_candidate();
+            }
+            Outcome::Binary(b) => self.binary = Some(b),
+            Outcome::Invalid { complete: true } => self.set_notice("不是有效的 base64", "Not valid base64"),
+            Outcome::Invalid { complete: false } => {
+                self.set_notice("找不到有效的 base64（已達嘗試上限）", "No valid base64 found (attempt limit reached)")
+            }
+            Outcome::TooLong => self.set_notice("文字太長（上限 16 KB）", "Text too long (16 KB max)"),
+        }
+        self.invalidate();
+    }
+
+    fn show_candidate(&mut self) {
+        let Some(v) = &self.b64 else { return };
+        let mut a = analyze(&v.texts[v.index], false, self.lang);
+        a.kind = format!("Base64 · {}", a.kind);
+        self.present(a);
+    }
+
+    fn next_candidate(&mut self) {
+        if let Some(v) = &mut self.b64 {
+            v.index = (v.index + 1) % v.texts.len();
+        }
+        self.show_candidate();
+    }
+
+    /// Save binary base64 output to a file the user picks.
+    fn save_binary(&mut self) {
+        let title = self.lang.pick("另存解碼資料（內容未經驗證）", "Save decoded data (unverified)");
+        let path = match save::ask_path(self.hwnd, title) {
+            Ok(Some(p)) => p,
+            Ok(None) => return,
+            Err(_) => return self.set_notice("無法開啟儲存對話框", "Cannot open the save dialog"),
+        };
+        let Some(b) = &self.binary else { return };
+        match std::fs::write(&path, b) {
+            Ok(()) => self.set_notice("已儲存", "Saved"),
+            Err(_) => self.set_notice("儲存失敗", "Saving failed"),
         }
     }
 
@@ -857,6 +1055,7 @@ impl App {
         if let Some(mut a) = self.current.take() {
             a.scrub();
         }
+        self.drop_b64();
     }
 
     fn ensure_rt(&mut self) -> Option<ID2D1HwndRenderTarget> {
@@ -975,18 +1174,22 @@ impl App {
     }
 
     fn paint_title(&self, g: &G, p: &Palette, l: &Layout) {
-        g.icon(IC_QR, &self.fonts.icon, R::new(10.0, 0.0, 36.0, TITLE_H), p.text);
-        let title = if l.help.l - 40.0 >= 84.0 { "QR Reader RS" } else { "" };
+        if show_app_icon(l) {
+            g.icon(IC_QR, &self.fonts.icon, R::new(10.0, 0.0, 36.0, TITLE_H), p.text);
+        }
+        let title = if l.ocr.l - 40.0 >= 84.0 { "QR Reader RS" } else { "" };
         g.text(
             title,
             &self.fonts.title,
-            R::new(40.0, 0.0, l.help.l, TITLE_H),
+            R::new(40.0, 0.0, l.ocr.l, TITLE_H),
             p.text,
             DWRITE_TEXT_ALIGNMENT_LEADING,
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
         );
         let pin_glyph = if self.topmost { IC_PINNED } else { IC_PIN };
         for (hit, r, glyph) in [
+            (Hit::Ocr, l.ocr, IC_OCR),
+            (Hit::Paste, l.paste, IC_PASTE),
             (Hit::Help, l.help, IC_HELP),
             (Hit::Pin, l.pin, pin_glyph),
             (Hit::Min, l.min, IC_MIN),
@@ -994,7 +1197,7 @@ impl App {
         ] {
             let hovered = self.hover == hit;
             let pressed = self.pressed == hit && hovered;
-            let active = (hit == Hit::Help && self.help) || (hit == Hit::Pin && self.topmost);
+            let active = (hit == Hit::Help && self.help) || (hit == Hit::Pin && self.topmost) || (hit == Hit::Ocr && self.ocr_busy);
             if hit == Hit::Close && hovered {
                 // only the top-right corner is rounded
                 g.fill_rr(r, 0.0, p.close_hover);
@@ -1016,8 +1219,8 @@ impl App {
 
     fn paint_status(&self, g: &G, p: &Palette, l: &Layout) {
         let s = l.status;
-        let (secret_btn, clear_btn) = self.status_buttons(l);
-        let mut right_edge = clear_btn.map(|r| r.l).unwrap_or(l.copy.l) - 6.0;
+        let buttons = self.status_buttons(l);
+        let mut right_edge = buttons.left(l) - 6.0;
 
         // countdown
         let roomy = right_edge - s.l - 28.0 >= 200.0;
@@ -1040,16 +1243,33 @@ impl App {
             Hit::Copy if self.current.is_some() => Some(self.lang.pick("複製全部內容", "Copy everything")),
             Hit::CopySecret => Some(self.lang.pick("只複製 secret= 的密鑰", "Copy only the secret= value")),
             Hit::Clear => Some(self.lang.pick("清除結果", "Clear result")),
+            Hit::Ocr => Some(self.lang.pick("OCR：辨識透明框內的 base64", "OCR: read base64 in the clear area")),
+            Hit::Paste => Some(self.lang.pick("貼上：解碼剪貼簿裡的 base64", "Paste: decode base64 from the clipboard")),
+            Hit::NextCandidate => Some(self.lang.pick("下一個可能的解讀", "Next possible reading")),
+            Hit::Save => Some(self.lang.pick("另存檔案（內容未經驗證）", "Save to a file (unverified)")),
             _ => None,
+        };
+        let candidates = match &self.b64 {
+            Some(v) if v.texts.len() > 1 || !v.complete => {
+                let more = if v.complete { "" } else { "+" };
+                tr!(self.lang, format!(" · 候選 {}/{}{more}", v.index + 1, v.texts.len()), format!(" · reading {}/{}{more}", v.index + 1, v.texts.len()))
+            }
+            _ => String::new(),
         };
         let (glyph, gc, label) = match &self.current {
             _ if hint.is_some() => ("", p.text2, hint.unwrap_or_default().to_string()),
+            _ if self.ocr_busy => (IC_OCR, p.accent, self.lang.pick("OCR 辨識中…", "Reading text…").to_string()),
+            _ if self.notice.is_some() => (IC_WARN, p.text2, self.notice.clone().unwrap_or_default()),
+            None if self.binary.is_some() => {
+                let n = self.binary.as_ref().map_or(0, |b| b.len());
+                (IC_WARN, p.warn, tr!(self.lang, format!("二進位 {n} bytes · 未經驗證"), format!("binary {n} bytes · unverified")))
+            }
             None => (IC_QR, p.accent, self.lang.pick("掃描中…", "Scanning…").to_string()),
             Some(a) => {
                 let more = if self.extra > 0 {
                     tr!(self.lang, format!(" · 畫面中另有 {} 個", self.extra), format!(" · {} more in view", self.extra))
                 } else {
-                    String::new()
+                    candidates
                 };
                 match a.level() {
                     Some(Severity::Danger) => {
@@ -1070,14 +1290,19 @@ impl App {
             DWRITE_PARAGRAPH_ALIGNMENT_CENTER,
         );
 
-        // secret / clear buttons
-        for (hit, r, glyph) in [(Hit::CopySecret, secret_btn, IC_KEY), (Hit::Clear, clear_btn, IC_CLEAR)] {
+        // secret / clear / next-or-save buttons
+        let (extra_hit, extra_glyph) = if self.binary.is_some() { (Hit::Save, IC_SAVE) } else { (Hit::NextCandidate, IC_NEXT) };
+        for (hit, r, glyph) in [
+            (Hit::CopySecret, buttons.secret, IC_KEY),
+            (Hit::Clear, buttons.clear, IC_CLEAR),
+            (extra_hit, buttons.extra, extra_glyph),
+        ] {
             let Some(r) = r else { continue };
             let r = r.inset(2.0, 0.0);
             if self.hover == hit {
                 g.fill_rr(r, 4.0, if self.pressed == hit { p.press } else { p.hover });
             }
-            let c = if hit == Hit::CopySecret { p.accent } else { p.text };
+            let c = if matches!(hit, Hit::CopySecret | Hit::Save) { p.accent } else { p.text };
             g.icon(glyph, &self.fonts.icon, r, c);
         }
 
@@ -1115,8 +1340,19 @@ impl App {
         // Borrow the result by taking it out (no copy of the decoded content);
         // it is put back at the end of this function.
         let Some(a) = self.current.take() else {
+            let msg = if self.binary.is_some() {
+                self.lang.pick(
+                    "解碼結果不是文字，不會顯示。\n可按磁片圖示另存檔案；內容未經驗證，請勿直接執行。",
+                    "The decoded data is not text and is not shown.\nThe disk icon saves it to a file; the content is unverified, do not run it.",
+                )
+            } else {
+                self.lang.pick(
+                    "將 QR Code 對準上方透明區域\n或用 OCR／貼上 解碼 base64",
+                    "Point the clear area above at a QR code\nor decode base64 with OCR / Paste",
+                )
+            };
             g.text(
-                self.lang.pick("將 QR Code 對準上方透明區域", "Point the clear area above at a QR code"),
+                msg,
                 &self.fonts.body,
                 inner,
                 p.text2,
@@ -1538,7 +1774,7 @@ impl App {
                     } else if vk == VK_C.0 && ctrl {
                         let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
                         self.copy(shift);
-                    } else if vk == VK_DELETE.0 && self.current.is_some() {
+                    } else if vk == VK_DELETE.0 && self.has_result() {
                         self.clear_result();
                     }
                     LRESULT(0)
@@ -1555,6 +1791,10 @@ impl App {
                 }
                 WM_APP_BG => {
                     self.take_background();
+                    LRESULT(0)
+                }
+                WM_APP_OCR => {
+                    self.take_ocr();
                     LRESULT(0)
                 }
                 WM_SETTINGCHANGE => {
@@ -1632,6 +1872,8 @@ unsafe fn load_icon(
 pub fn run() {
     hardening::apply();
     unsafe {
+        // the save dialog (IFileSaveDialog) needs a single-threaded apartment
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let Ok(hinst) = GetModuleHandleW(None) else { return };
         let class = w!("SbonQrReaderWindow");
         let wc = WNDCLASSEXW {
@@ -1715,5 +1957,64 @@ pub fn run() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_buttons_are_contiguous_and_inside() {
+        for w in [MIN_W, 260.0, 299.0, 300.0, DEFAULT_W, 900.0] {
+            let l = layout(w, DEFAULT_H);
+            let row = [l.ocr, l.paste, l.help, l.pin, l.min, l.close];
+            for pair in row.windows(2) {
+                assert_eq!(pair[0].r, pair[1].l, "w={w}");
+            }
+            assert_eq!(l.close.r, w);
+            assert!(l.ocr.l > 0.0, "w={w}: ocr starts at {}", l.ocr.l);
+        }
+    }
+
+    #[test]
+    fn app_icon_and_title_only_when_there_is_room() {
+        assert!(!show_app_icon(&layout(MIN_W, DEFAULT_H)));
+        assert!(show_app_icon(&layout(DEFAULT_W, DEFAULT_H)));
+        // the icon never overlaps the first button when shown
+        for w in [MIN_W, 260.0, 300.0, DEFAULT_W] {
+            let l = layout(w, DEFAULT_H);
+            if show_app_icon(&l) {
+                assert!(l.ocr.l >= 36.0, "w={w}");
+            }
+        }
+    }
+
+    #[test]
+    fn status_buttons_without_result() {
+        let l = layout(DEFAULT_W, DEFAULT_H);
+        let b = status_buttons(&l, false, true, true);
+        assert!(b.secret.is_none() && b.clear.is_none() && b.extra.is_none());
+    }
+
+    #[test]
+    fn status_buttons_order_right_to_left() {
+        let l = layout(DEFAULT_W, DEFAULT_H);
+        let b = status_buttons(&l, true, true, true);
+        let (secret, clear, extra) = (b.secret.unwrap(), b.clear.unwrap(), b.extra.unwrap());
+        assert!(secret.r <= l.copy.l);
+        assert!(clear.r <= secret.l);
+        assert!(extra.r <= clear.l);
+        assert!(extra.l >= l.status.l);
+        let b = status_buttons(&l, true, false, false);
+        assert!(b.secret.is_none() && b.extra.is_none());
+        assert!(b.clear.unwrap().r <= l.copy.l);
+    }
+
+    #[test]
+    fn status_buttons_fit_the_narrowest_window() {
+        let l = layout(MIN_W, MIN_H);
+        let b = status_buttons(&l, true, true, true);
+        assert!(b.extra.unwrap().l >= l.status.l);
     }
 }
