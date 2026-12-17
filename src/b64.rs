@@ -9,7 +9,10 @@ pub fn normalize(raw: &str) -> Option<String> {
     if raw.len() > MAX_INPUT {
         return None;
     }
-    Some(raw.chars().filter(|c| !c.is_whitespace()).collect())
+    // sized up front: no reallocation leaves partial copies of the input behind
+    let mut out = String::with_capacity(raw.len());
+    out.extend(raw.chars().filter(|c| !c.is_whitespace()));
+    Some(out)
 }
 
 /// 6-bit value of a standard-alphabet character.
@@ -96,7 +99,8 @@ pub struct Walk {
 /// characters are substituted, so every visited string is valid UTF-8.
 pub fn for_each_candidate(s: &str, max: usize, deadline: std::time::Instant, mut visit: impl FnMut(&str)) -> Walk {
     let orig = s.as_bytes();
-    let mut buf = orig.to_vec();
+    let mut guard = Wiped(orig.to_vec());
+    let buf = &mut guard.0;
     // (position, alternatives) of every confusable character
     let slots: Vec<(usize, Vec<u8>)> = orig
         .iter()
@@ -124,7 +128,7 @@ pub fn for_each_candidate(s: &str, max: usize, deadline: std::time::Instant, mut
                     buf[*pos] = alts[d];
                 }
                 // only ASCII bytes were replaced by ASCII bytes, so this is always Ok
-                if let Ok(t) = std::str::from_utf8(&buf) {
+                if let Ok(t) = std::str::from_utf8(buf) {
                     visit(t);
                 }
                 visited += 1;
@@ -178,6 +182,29 @@ pub enum Outcome {
     Invalid { complete: bool },
     /// Input longer than `MAX_INPUT`.
     TooLong,
+}
+
+impl Outcome {
+    /// Overwrite decoded content with zeros and empty it.
+    pub fn wipe(&mut self) {
+        match self {
+            Outcome::Texts { texts, .. } => texts.iter_mut().for_each(crate::wipe::string),
+            Outcome::Binary(b) => {
+                crate::wipe::bytes(b);
+                b.clear();
+            }
+            Outcome::Invalid { .. } | Outcome::TooLong => {}
+        }
+    }
+}
+
+/// Byte buffer that is overwritten with zeros when dropped.
+struct Wiped(Vec<u8>);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        crate::wipe::bytes(&mut self.0);
+    }
 }
 
 /// Decoded bytes count as text: valid UTF-8 without control characters other than
@@ -545,5 +572,23 @@ mod classify_tests {
                 _ => self,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wipe_tests {
+    use super::*;
+
+    #[test]
+    fn outcome_wipe_empties_decoded_data() {
+        let mut t = Outcome::Texts { texts: vec!["secret".into(), "other".into()], complete: true };
+        t.wipe();
+        assert_eq!(t, Outcome::Texts { texts: vec![String::new(), String::new()], complete: true });
+        let mut b = Outcome::Binary(vec![1, 2, 3]);
+        b.wipe();
+        assert_eq!(b, Outcome::Binary(vec![]));
+        let mut i = Outcome::Invalid { complete: false };
+        i.wipe();
+        assert_eq!(i, Outcome::Invalid { complete: false });
     }
 }

@@ -7,6 +7,7 @@
 //! Never touches the network.
 
 use super::ocr::{self, OcrError};
+use qr_reader_rs::b64::{self, Outcome};
 use qr_reader_rs::decode::{decode_gray, fit, Decoded};
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, Mutex};
@@ -53,8 +54,8 @@ pub struct State {
     pub bg: Option<Background>,
     /// The UI asks for one OCR pass over the hole.
     pub ocr_request: bool,
-    /// Text recognised for the last request, taken by the UI thread.
-    pub ocr_result: Option<Result<String, OcrError>>,
+    /// Decoded result of the last OCR request, taken by the UI thread.
+    pub ocr_result: Option<Result<Outcome, OcrError>>,
 }
 
 pub type Shared = Arc<Mutex<State>>;
@@ -89,10 +90,17 @@ pub fn spawn(hwnd: HWND, shared: Shared) -> JoinHandle<()> {
                     break;
                 }
                 if want_ocr {
-                    let r = ocr_hole(hole_on_screen(win, hole));
+                    // let DWM show the hole again first (the help panel may just have closed)
+                    std::thread::sleep(Duration::from_millis(100));
+                    // classify here, not on the UI thread: corrections may take up to TIME_LIMIT
+                    let r = ocr_hole(hole_on_screen(win, hole)).map(|mut text| {
+                        let o = b64::classify(&text, true);
+                        qr_reader_rs::wipe::string(&mut text);
+                        o
+                    });
                     let stale = shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_result.replace(r);
-                    if let Some(Ok(mut t)) = stale {
-                        qr_reader_rs::wipe::string(&mut t);
+                    if let Some(Ok(mut o)) = stale {
+                        o.wipe();
                     }
                     post(WM_APP_OCR);
                 }
@@ -172,7 +180,8 @@ fn ocr_hole(r: RECT) -> Result<String, OcrError> {
     let gray = crop_gray(&px, w, h, 2, 2, w as i32 - 4, h as i32 - 4);
     qr_reader_rs::wipe::bytes(&mut px);
     let (gray, gw, gh) = gray.ok_or(OcrError::Failed)?;
-    let (mut gray, gw, gh) = fit(gray, gw, gh);
+    // shrink only when the OCR engine requires it: small text needs every pixel
+    let (mut gray, gw, gh) = if gw.max(gh) > ocr::max_dimension() { fit(gray, gw, gh) } else { (gray, gw, gh) };
     let r = ocr::recognize(&gray, gw, gh);
     qr_reader_rs::wipe::bytes(&mut gray);
     r

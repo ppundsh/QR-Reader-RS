@@ -32,13 +32,18 @@ fn engine() -> Option<OcrEngine> {
     OcrEngine::TryCreateFromUserProfileLanguages().ok()
 }
 
+/// Largest image side the OCR engine accepts.
+pub fn max_dimension() -> usize {
+    OcrEngine::MaxImageDimension().map(|m| m as usize).unwrap_or(qr_reader_rs::decode::MAX_SIDE)
+}
+
 /// Recognise the text in a greyscale image (`w * h` bytes).
 pub fn recognize(gray: &[u8], w: usize, h: usize) -> Result<String, OcrError> {
     // validate here: SoftwareBitmap must never read past the buffer
     if w == 0 || h == 0 || w.checked_mul(h) != Some(gray.len()) {
         return Err(OcrError::Failed);
     }
-    let max = OcrEngine::MaxImageDimension().map_err(|_| OcrError::Failed)? as usize;
+    let max = max_dimension();
     if w > max || h > max {
         return Err(OcrError::Failed);
     }

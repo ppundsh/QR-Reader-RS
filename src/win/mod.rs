@@ -94,6 +94,10 @@ const IC_PASTE: &str = "\u{E77F}";
 const IC_SAVE: &str = "\u{E74E}";
 const IC_NEXT: &str = "\u{E76C}";
 
+/// Posted by the save button; handled in `wndproc` outside any borrow of the App, because
+/// the save dialog runs a modal message loop that re-enters the window procedure.
+const WM_APP_SAVE: u32 = WM_APP + 10;
+
 const HELP_LINES_ZH: &[&str] = &[
     "• 拖曳視窗，讓 QR Code 落在中間的透明框內，會自動辨識。",
     "• 複製圖示（Ctrl+C）複製全部；鑰匙圖示（Ctrl+Shift+C）只複製 secret= 到 & 之間的密鑰；垃圾桶（Delete）清除結果。",
@@ -267,6 +271,8 @@ struct B64View {
     texts: Vec<String>,
     index: usize,
     complete: bool,
+    /// Some candidate is a secret: one countdown covers all of them.
+    secret: bool,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -547,6 +553,8 @@ struct App {
     /// One-line message in the status row (OCR / paste / save outcome).
     notice: Option<String>,
     ocr_busy: bool,
+    /// The save dialog is open (its modal loop re-enters `wndproc`).
+    saving: bool,
 }
 
 impl App {
@@ -592,6 +600,7 @@ impl App {
             binary: None,
             notice: None,
             ocr_busy: false,
+            saving: false,
         })
     }
 
@@ -778,7 +787,9 @@ impl App {
                 Hit::Ocr => self.start_ocr(),
                 Hit::Paste => self.paste(),
                 Hit::NextCandidate => self.next_candidate(),
-                Hit::Save => self.save_binary(),
+                Hit::Save => {
+                    let _ = PostMessageW(Some(self.hwnd), WM_APP_SAVE, WPARAM(0), LPARAM(0));
+                }
                 _ => {}
             }
         }
@@ -927,8 +938,8 @@ impl App {
         if self.ocr_busy {
             return;
         }
+        self.clear_result();
         self.ocr_busy = true;
-        self.notice = None;
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_request = true;
         self.invalidate();
     }
@@ -937,15 +948,12 @@ impl App {
         let Some(r) = self.shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_result.take() else { return };
         self.ocr_busy = false;
         match r {
-            Ok(mut text) => {
-                self.show_b64(&text, true);
-                qr_reader_rs::wipe::string(&mut text);
-            }
-            Err(OcrError::NoEngine) => self.set_notice(
+            Ok(o) => self.show_outcome(o),
+            Err(OcrError::NoEngine) => self.set_notice_alone(
                 "沒有可用的 OCR 語言套件（Windows 設定 › 語言 › 新增英文並安裝「光學字元辨識」）",
                 "No OCR language pack (Windows Settings › Language › add English with optical character recognition)",
             ),
-            Err(OcrError::Failed) => self.set_notice("OCR 失敗，請再試一次", "OCR failed, please try again"),
+            Err(OcrError::Failed) => self.set_notice_alone("OCR 失敗，請再試一次", "OCR failed, please try again"),
         }
     }
 
@@ -954,24 +962,43 @@ impl App {
         if self.help {
             self.set_help(false);
         }
+        // a running OCR request would replace whatever is pasted now
+        if self.ocr_busy {
+            return;
+        }
+        // read before clearing: clearing wipes the clipboard if it still holds our copy
         match clipboard::read_text(self.hwnd, b64::MAX_INPUT) {
             Ok(Pasted::Text(mut t)) => {
-                self.show_b64(&t, false);
+                // exact decoding only: clipboard text has no OCR misreads
+                let o = b64::classify(&t, false);
                 qr_reader_rs::wipe::string(&mut t);
+                self.show_outcome(o);
             }
-            Ok(Pasted::Empty) => self.set_notice("剪貼簿沒有文字", "No text on the clipboard"),
-            Ok(Pasted::TooLong) => self.set_notice("剪貼簿文字太長（上限 16 KB）", "Clipboard text too long (16 KB max)"),
-            Err(_) => self.set_notice("無法讀取剪貼簿", "Cannot read the clipboard"),
+            Ok(Pasted::Empty) => self.set_notice_alone("剪貼簿沒有文字", "No text on the clipboard"),
+            Ok(Pasted::TooLong) => self.set_notice_alone("剪貼簿文字太長（上限 16 KB）", "Clipboard text too long (16 KB max)"),
+            Err(_) => self.set_notice_alone("無法讀取剪貼簿", "Cannot read the clipboard"),
         }
     }
 
-    /// Decode `raw` as base64 (with OCR corrections when `correct`) and show the outcome.
-    fn show_b64(&mut self, raw: &str, correct: bool) {
+    /// Clear the current result and show only `zh`/`en` in the status row.
+    fn set_notice_alone(&mut self, zh: &str, en: &str) {
         self.clear_result();
-        match b64::classify(raw, correct) {
+        self.set_notice(zh, en);
+    }
+
+    /// Show a decoded base64 outcome in place of the current result.
+    fn show_outcome(&mut self, o: Outcome) {
+        self.clear_result();
+        match o {
             Outcome::Texts { texts, complete } => {
-                self.b64 = Some(B64View { texts, index: 0, complete });
-                self.show_candidate();
+                let secret = texts.iter().any(|t| {
+                    let mut a = analyze(t, false, self.lang);
+                    let s = a.is_secret;
+                    a.scrub();
+                    s
+                });
+                self.b64 = Some(B64View { texts, index: 0, complete, secret });
+                self.show_candidate(true);
             }
             Outcome::Binary(b) => self.binary = Some(b),
             Outcome::Invalid { complete: true } => self.set_notice("不是有效的 base64", "Not valid base64"),
@@ -983,32 +1010,45 @@ impl App {
         self.invalidate();
     }
 
-    fn show_candidate(&mut self) {
+    /// Show the selected candidate. A secret candidate set has one countdown, started by
+    /// the first candidate and not restarted by switching.
+    fn show_candidate(&mut self, first: bool) {
+        let left = self.secret_left;
         let Some(v) = &self.b64 else { return };
+        let secret = v.secret;
         let mut a = analyze(&v.texts[v.index], false, self.lang);
         a.kind = format!("Base64 · {}", a.kind);
         self.present(a);
+        if secret {
+            self.secret_left = if first { Some(CLEAR_SECONDS) } else { left.or(Some(CLEAR_SECONDS)) };
+            self.start_timer();
+        }
     }
 
     fn next_candidate(&mut self) {
         if let Some(v) = &mut self.b64 {
             v.index = (v.index + 1) % v.texts.len();
         }
-        self.show_candidate();
+        self.show_candidate(false);
     }
 
-    /// Save binary base64 output to a file the user picks.
-    fn save_binary(&mut self) {
-        let title = self.lang.pick("另存解碼資料（內容未經驗證）", "Save decoded data (unverified)");
-        let path = match save::ask_path(self.hwnd, title) {
-            Ok(Some(p)) => p,
-            Ok(None) => return,
-            Err(_) => return self.set_notice("無法開啟儲存對話框", "Cannot open the save dialog"),
-        };
-        let Some(b) = &self.binary else { return };
-        match std::fs::write(&path, b) {
-            Ok(()) => self.set_notice("已儲存", "Saved"),
-            Err(_) => self.set_notice("儲存失敗", "Saving failed"),
+    /// Start a save: a copy of the binary data (wiped by the caller) and the dialog title.
+    fn begin_save(&mut self) -> Option<(Vec<u8>, &'static str)> {
+        if self.saving {
+            return None;
+        }
+        let data = self.binary.clone()?;
+        self.saving = true;
+        Some((data, self.lang.pick("另存解碼資料（內容未經驗證）", "Save decoded data (unverified)")))
+    }
+
+    fn end_save(&mut self, outcome: save::SaveOutcome) {
+        self.saving = false;
+        match outcome {
+            save::SaveOutcome::Saved => self.set_notice("已儲存", "Saved"),
+            save::SaveOutcome::Cancelled => {}
+            save::SaveOutcome::DialogFailed => self.set_notice("無法開啟儲存對話框", "Cannot open the save dialog"),
+            save::SaveOutcome::WriteFailed => self.set_notice("儲存失敗", "Saving failed"),
         }
     }
 
@@ -1056,6 +1096,9 @@ impl App {
             a.scrub();
         }
         self.drop_b64();
+        if let Some(Ok(mut o)) = self.shared.lock().unwrap_or_else(|e| e.into_inner()).ocr_result.take() {
+            o.wipe();
+        }
     }
 
     fn ensure_rt(&mut self) -> Option<ID2D1HwndRenderTarget> {
@@ -1830,16 +1873,29 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_NCCALCSIZE if wp.0 != 0 => return LRESULT(0),
         // Stop DefWindowProc from painting a classic frame on (de)activation.
         WM_NCACTIVATE => return DefWindowProcW(hwnd, msg, wp, LPARAM(-1)),
-        // Destroy outside any borrow of the App: WM_NCDESTROY frees it.
-        WM_CLOSE => {
-            let _ = DestroyWindow(hwnd);
-            return LRESULT(0);
-        }
         _ => {}
     }
     let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App;
+    // Destroy outside any borrow of the App: WM_NCDESTROY frees it. Not while the save
+    // dialog is open: the App must outlive the dialog's modal loop.
+    if msg == WM_CLOSE {
+        if !ptr.is_null() && (*ptr).saving {
+            return LRESULT(0);
+        }
+        let _ = DestroyWindow(hwnd);
+        return LRESULT(0);
+    }
     if ptr.is_null() {
         return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    if msg == WM_APP_SAVE {
+        // No `&mut App` is held while the dialog runs: messages it dispatches re-enter here.
+        let Some((mut data, title)) = (*ptr).begin_save() else { return LRESULT(0) };
+        let outcome = save::save_bytes(hwnd, title, &data);
+        qr_reader_rs::wipe::bytes(&mut data);
+        // still valid: WM_CLOSE is refused while `saving`
+        (*ptr).end_save(outcome);
+        return LRESULT(0);
     }
     if msg == WM_NCDESTROY {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
