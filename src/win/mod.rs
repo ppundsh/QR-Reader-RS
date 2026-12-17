@@ -10,6 +10,7 @@
 mod capture;
 mod clipboard;
 mod hardening;
+mod ocr;
 mod sys;
 mod theme;
 
