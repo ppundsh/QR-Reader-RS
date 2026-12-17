@@ -122,7 +122,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1          
 powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  # all repositories
 ```
 
-It finds Gpg4win's `gpg.exe` and the key in the YubiKey's signature slot; signs every commit and tag (`gpg.format=openpgp`); enables `.githooks/pre-push` (refuses commits/tags not signed by this key; `git push --no-verify` in an emergency); and makes a test signature. Consider `ykman openpgp keys set-touch sig on` so every signature needs a touch.
+It finds Gpg4win's `gpg.exe` and the key in the YubiKey's signature slot; signs every commit and tag (`gpg.format=openpgp`); enables `.githooks/pre-push` (refuses commits/tags not signed by this key; commits on `feature/`, `fix/` and `hotfix/` work branches are not checked, tags always are; `git push --no-verify` in an emergency); and makes a test signature. Consider `ykman openpgp keys set-touch sig on` so every signature needs a touch.
 
 ## Requirements
 
@@ -141,7 +141,7 @@ sbom.cdx.json         CycloneDX SBOM (generated)
 deny.toml             cargo-deny rules (advisories, licenses, bans, sources)
 THIRD-PARTY-LICENSES.txt  third-party license texts (generated, embedded in the exe)
 licenses/rust-std/    Rust standard library license (input for the file above)
-.githooks/pre-push    refuses unsigned commits/tags
+.githooks/pre-push    refuses unsigned commits/tags (work-branch commits exempt)
 assets/release-approvers.pub  YubiKey keys allowed to approve releases
 release.config.psd1   release settings (repo, asset name, version location)
 src/analysis.rs       content security analysis (platform independent, unit tested)

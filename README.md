@@ -122,7 +122,7 @@ powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1          
 powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  # 套用到所有 repo
 ```
 
-它會：找到 Gpg4win 的 `gpg.exe` 與 YubiKey 簽章槽的金鑰；設定 commit／tag 一律簽章（`gpg.format=openpgp`）；啟用 `.githooks/pre-push`（未用這把金鑰簽章的 commit／tag 拒絕推送，緊急時 `git push --no-verify`）；最後實際簽一次測試資料。建議再執行 `ykman openpgp keys set-touch sig on`，讓每次簽章都必須觸碰。
+它會：找到 Gpg4win 的 `gpg.exe` 與 YubiKey 簽章槽的金鑰；設定 commit／tag 一律簽章（`gpg.format=openpgp`）；啟用 `.githooks/pre-push`（未用這把金鑰簽章的 commit／tag 拒絕推送；`feature/`、`fix/`、`hotfix/` 工作分支的 commit 不檢查，tag 一律檢查；緊急時 `git push --no-verify`）；最後實際簽一次測試資料。建議再執行 `ykman openpgp keys set-touch sig on`，讓每次簽章都必須觸碰。
 
 ## 需求
 
@@ -141,7 +141,7 @@ sbom.cdx.json         CycloneDX SBOM（自動產生）
 deny.toml             cargo-deny 規則（弱點、授權、禁用套件、來源）
 THIRD-PARTY-LICENSES.txt  第三方授權全文（自動產生，嵌入程式）
 licenses/rust-std/    Rust 標準函式庫授權（產生上面那份時使用）
-.githooks/pre-push    拒絕推送未簽章的 commit／tag
+.githooks/pre-push    拒絕推送未簽章的 commit／tag（工作分支的 commit 除外）
 assets/release-approvers.pub  可核准發布的 YubiKey 公鑰
 release.config.psd1   發布設定（repo、檔名、版號位置）
 src/analysis.rs       內容安全分析（平台無關，有單元測試）

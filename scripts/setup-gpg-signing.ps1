@@ -9,7 +9,7 @@
       1. 找到 gpg.exe，確認 YubiKey 已插入（gpg --card-status）
       2. 找出存放在 YubiKey 上、可簽章的金鑰（或使用 -KeyId 指定）
       3. 設定 git：gpg.format=openpgp、gpg.program、user.signingkey、commit / tag 一律簽章
-      4. 啟用 .githooks/pre-push（未用這把金鑰簽章的 commit / tag 拒絕推送）
+      4. 啟用 .githooks/pre-push（未用這把金鑰簽章的 commit / tag 拒絕推送；feature/、fix/、hotfix/ 分支的 commit 除外）
       5. 把金鑰的公開金鑰值加入 assets\release-approvers.pub（gpg --export-ssh-key，不含 email）：
          Release workflow 只替這些金鑰簽章的 tag 建置版本，scripts\approve-release.ps1 也只接受它們
       6. 實際簽一次測試資料（需要 YubiKey PIN；若設了觸碰原則還要觸碰）
