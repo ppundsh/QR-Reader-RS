@@ -20,6 +20,14 @@ pub fn gray_to_bgra(gray: &[u8]) -> Vec<u8> {
     gray.iter().flat_map(|&g| [g, g, g, 255]).collect()
 }
 
+/// UTF-16 to a `String` allocated once; unpaired surrogates become U+FFFD.
+fn text_of(units: &[u16]) -> String {
+    // a UTF-16 unit is at most 3 bytes of UTF-8: growing would leave unwiped copies behind
+    let mut out = String::with_capacity(3 * units.len());
+    out.extend(char::decode_utf16(units.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+    out
+}
+
 /// en-US first (base64 is Latin), then the user's profile languages.
 fn engine() -> Option<OcrEngine> {
     if let Ok(en) = Language::CreateLanguage(&HSTRING::from("en-US")) {
@@ -56,7 +64,7 @@ pub fn recognize(gray: &[u8], w: usize, h: usize) -> Result<String, OcrError> {
         let bitmap = SoftwareBitmap::CreateCopyFromBuffer(&buffer, BitmapPixelFormat::Bgra8, w as i32, h as i32)?;
         let text = engine.RecognizeAsync(&bitmap)?.get()?.Text()?;
         bitmap.Close()?;
-        Ok(text.to_string_lossy())
+        Ok(text_of(&text))
     })();
     qr_reader_rs::wipe::bytes(&mut bgra);
     result.map_err(|_| OcrError::Failed)
@@ -70,6 +78,19 @@ mod tests {
     fn gray_becomes_opaque_bgra() {
         assert_eq!(gray_to_bgra(&[0, 128, 255]), [0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255]);
         assert!(gray_to_bgra(&[]).is_empty());
+    }
+
+    #[test]
+    fn buffers_are_allocated_once() {
+        let gray = vec![7u8; 1001];
+        assert_eq!(gray_to_bgra(&gray).capacity(), 4 * gray.len());
+        for s in ["", "Zm9v", "辨識文字 é", "😀"] {
+            let units: Vec<u16> = s.encode_utf16().collect();
+            let text = text_of(&units);
+            assert_eq!(text, s);
+            assert_eq!(text.capacity(), 3 * units.len());
+        }
+        assert_eq!(text_of(&[0x41, 0xd800]), "A\u{fffd}");
     }
 
     #[test]

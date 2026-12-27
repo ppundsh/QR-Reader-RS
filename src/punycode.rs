@@ -1,6 +1,8 @@
 //! RFC 3492 Punycode decoder (only decoding is needed: we show what an
 //! `xn--` label really looks like).
 
+use crate::wipe::Wiped;
+
 const BASE: u32 = 36;
 const TMIN: u32 = 1;
 const TMAX: u32 = 26;
@@ -33,7 +35,9 @@ pub fn decode(input: &str) -> Option<String> {
     if !basic.is_ascii() || !ext.is_ascii() {
         return None;
     }
-    let mut out: Vec<char> = basic.chars().collect();
+    // every character takes at least one byte of `input`: the buffer never grows
+    let mut out = Wiped(Vec::with_capacity(input.len()));
+    out.extend(basic.chars());
     let mut n = INITIAL_N;
     let mut i: u32 = 0;
     let mut bias = INITIAL_BIAS;
@@ -79,7 +83,9 @@ pub fn decode(input: &str) -> Option<String> {
             return None;
         }
     }
-    Some(out.into_iter().collect())
+    let mut text = String::with_capacity(out.iter().map(|c| c.len_utf8()).sum());
+    text.extend(out.iter());
+    Some(text)
 }
 
 #[cfg(test)]
@@ -93,5 +99,18 @@ mod tests {
         assert_eq!(decode("wgv71a119e").as_deref(), Some("日本語"));
         assert_eq!(decode("!!").as_deref(), None);
         assert_eq!(decode("abc-").as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn no_copy_of_the_label_is_freed_unwiped() {
+        use crate::wipe::{probe::{leaks, MARK}, string};
+        for input in [format!("{MARK}-"), format!("{MARK}-43d"), format!("{MARK}-43d43d43d43d"), format!("{MARK}-!"), format!("{MARK}-999999999")] {
+            let ((), n) = leaks(|| {
+                if let Some(mut s) = decode(&input) {
+                    string(&mut s);
+                }
+            });
+            assert_eq!(n, 0, "{input:?}");
+        }
     }
 }

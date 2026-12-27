@@ -1,3 +1,11 @@
+# --- dev-standards ---
+.env.*
+!.env.example
+private/
+dist/
+.ds-runner/
+commit_message.txt
+
 # Build output
 /target/
 /dist/

@@ -6,7 +6,7 @@
 .DESCRIPTION
     步驟：
       1. 檢查 Rust (rustup/cargo)、MSVC C++ Build Tools
-      2. 確保 .cargo\config.toml 存在（Control Flow Guard + 靜態 CRT）
+      2. 確保 .cargo\config.toml 存在且與 cargo-config.toml 相同（Control Flow Guard、靜態 CRT、只從 System32 載入 DLL）
       3. 產生 SBOM（sbom.tsv 嵌入程式的說明面板、sbom.cdx.json 為 CycloneDX 1.5）
          與 THIRD-PARTY-LICENSES.txt（所有編進 exe 的元件之授權全文，也嵌入程式）
       4. cargo deny check（RustSec 弱點公告、授權白名單、禁用套件、來源；需安裝 cargo-deny）
@@ -286,11 +286,21 @@ Invoke-Step 'cargo / rustc 版本' 'cargo --version && rustc --version'
 # ---------------------------------------------------------------------------------------
 $cargoCfg = Join-Path $Root '.cargo\config.toml'
 $cfgTemplate = Join-Path $Root 'cargo-config.toml'
-if (-not (Test-Path $cargoCfg) -and (Test-Path $cfgTemplate)) {
+if (-not (Test-Path -LiteralPath $cargoCfg) -and (Test-Path -LiteralPath $cfgTemplate)) {
     New-Item -ItemType Directory -Force -Path (Join-Path $Root '.cargo') | Out-Null
     Copy-Item -LiteralPath $cfgTemplate -Destination $cargoCfg
-    Write-Host '    已建立 .cargo\config.toml（Control Flow Guard + 靜態 CRT）' -ForegroundColor DarkGray
+    Write-Host '    已建立 .cargo\config.toml（Control Flow Guard、靜態 CRT、只從 System32 載入 DLL）' -ForegroundColor DarkGray
     Write-Log 'created .cargo\config.toml from cargo-config.toml'
+} elseif (Test-Path -LiteralPath $cfgTemplate) {
+    # An older copy would silently build without the newer flags. Never overwritten: it may hold own settings.
+    $current, $expected = $cargoCfg, $cfgTemplate | ForEach-Object { [IO.File]::ReadAllText($_).Replace("`r`n", "`n").TrimEnd() }
+    if ($current -cne $expected) {
+        Write-Host '[FAIL] .cargo\config.toml 與 cargo-config.toml 的內容不同，建置出的執行檔可能缺少強化選項。' -ForegroundColor Red
+        Write-Host '    更新方式：將 .cargo\config.toml 中自行加入的設定移到使用者資料夾的 .cargo\config.toml，' -ForegroundColor Yellow
+        Write-Host '    刪除專案中的 .cargo\config.toml，再重新執行；本程式會由 cargo-config.toml 重新建立。' -ForegroundColor Yellow
+        Write-Log 'FAILED: .cargo\config.toml differs from cargo-config.toml'
+        exit 1
+    }
 }
 
 # ---------------------------------------------------------------------------------------

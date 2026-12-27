@@ -1,7 +1,7 @@
 //! Build script:
 //!  * toolchain info for the SBOM shown in the help panel,
 //!  * app.manifest / app.rc are templates: the version comes from Cargo.toml
-//!    (the single source of truth, bumped by scripts/release.ps1),
+//!    (the single source of truth, bumped by the release tooling),
 //!  * embeds icon + version info (+ manifest).
 use std::path::{Path, PathBuf};
 

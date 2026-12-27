@@ -1,6 +1,8 @@
 //! Base64 (RFC 4648, standard alphabet) for text read by OCR or pasted from the clipboard.
 //! Strict and canonical, so that OCR misreads are rejected rather than silently decoded.
 
+use crate::wipe::{Wipe, Wiped};
+
 /// Longest raw input accepted (bytes, before whitespace is removed).
 pub const MAX_INPUT: usize = 16 * 1024;
 
@@ -44,7 +46,8 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     if data.len() % 4 == 1 {
         return None;
     }
-    let mut out = Vec::with_capacity(data.len() / 4 * 3 + 2);
+    // wiped when a later character turns out to be wrong
+    let mut out = Wiped(Vec::with_capacity(data.len() / 4 * 3 + 2));
     let mut acc: u32 = 0;
     let mut bits = 0u32;
     for &b in data {
@@ -60,7 +63,7 @@ pub fn decode(s: &str) -> Option<Vec<u8>> {
     if acc != 0 {
         return None;
     }
-    Some(out)
+    Some(out.take())
 }
 
 /// Characters OCR confuses with each other. A character's alternatives are the union of
@@ -189,21 +192,9 @@ impl Outcome {
     pub fn wipe(&mut self) {
         match self {
             Outcome::Texts { texts, .. } => texts.iter_mut().for_each(crate::wipe::string),
-            Outcome::Binary(b) => {
-                crate::wipe::bytes(b);
-                b.clear();
-            }
+            Outcome::Binary(b) => b.wipe(),
             Outcome::Invalid { .. } | Outcome::TooLong => {}
         }
-    }
-}
-
-/// Byte buffer that is overwritten with zeros when dropped.
-struct Wiped(Vec<u8>);
-
-impl Drop for Wiped {
-    fn drop(&mut self) {
-        crate::wipe::bytes(&mut self.0);
     }
 }
 
@@ -220,7 +211,7 @@ pub fn is_text(bytes: &[u8]) -> bool {
 /// (`for_each_candidate`, limited by `MAX_CANDIDATES` and `TIME_LIMIT`); without it only
 /// the exact input is decoded.
 pub fn classify(raw: &str, correct: bool) -> Outcome {
-    let Some(mut s) = normalize(raw) else {
+    let Some(s) = normalize(raw).map(Wiped) else {
         return Outcome::TooLong;
     };
     let mut texts: Vec<String> = Vec::new();
@@ -231,25 +222,24 @@ pub fn classify(raw: &str, correct: bool) -> Outcome {
         if is_text(&b) && texts.len() < MAX_TEXTS {
             if let Ok(t) = String::from_utf8(b) {
                 // canonical base64 makes candidates decode to distinct bytes; keep the check cheap anyway
+                let t = Wiped(t);
                 if !texts.contains(&t) {
-                    texts.push(t);
+                    texts.push(t.take());
                 }
             }
         } else {
             dropped |= is_text(&b);
-            crate::wipe::bytes(&mut b);
+            b.wipe();
         }
     });
     let complete = !dropped && (walk.complete || !correct);
-    let out = if !texts.is_empty() {
+    if !texts.is_empty() {
         Outcome::Texts { texts, complete }
     } else if let Some(b) = decode(&s) {
         Outcome::Binary(b)
     } else {
         Outcome::Invalid { complete }
-    };
-    crate::wipe::string(&mut s);
-    out
+    }
 }
 
 #[cfg(test)]
@@ -590,5 +580,22 @@ mod wipe_tests {
         let mut i = Outcome::Invalid { complete: false };
         i.wipe();
         assert_eq!(i, Outcome::Invalid { complete: false });
+    }
+
+    #[test]
+    fn no_copy_of_the_content_is_freed_unwiped() {
+        use crate::wipe::probe::{leaks, MARK};
+        // MARK itself is base64, "dzFwZW00cms" decodes to MARK, "dzFwZW00cmv/" to MARK + 0xff
+        for s in ["dzFwZW00cms", "dzFwZW00cms*", "dzFwZW00cmt", "dzFwZW00cmv/", "dzFwZW00cmsA", MARK, " w1pe m4rk ", "w1pem4rk*", "w1pem4rkl0"] {
+            for correct in [false, true] {
+                assert_eq!(leaks(|| classify(s, correct).wipe()).1, 0, "{s:?} {correct}");
+            }
+            let ((), n) = leaks(|| {
+                if let Some(mut b) = decode(s) {
+                    crate::wipe::bytes(&mut b);
+                }
+            });
+            assert_eq!(n, 0, "{s:?}");
+        }
     }
 }

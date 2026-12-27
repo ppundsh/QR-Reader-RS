@@ -209,7 +209,7 @@ fn crop_gray(px: &[u8], w: usize, h: usize, x: i32, y: i32, cw: i32, ch: i32) ->
 }
 
 /// Downscale by `BG_DOWNSCALE` (box average) then blur (3× box ≈ Gaussian).
-fn make_background(px: &[u8], w: usize, h: usize) -> Background {
+pub fn make_background(px: &[u8], w: usize, h: usize) -> Background {
     let f = BG_DOWNSCALE;
     let sw = w.div_ceil(f).max(1);
     let sh = h.div_ceil(f).max(1);

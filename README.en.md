@@ -17,22 +17,36 @@ An offline QR code reader for Windows, written in Rust. The middle of the window
   </tr>
 </table>
 
-> The images are **design previews** rendered from the app's layout, colours and texts. Real screenshots are impossible on purpose: the window excludes itself from screen capture so decoded secrets cannot be recorded (see [Security](#security)).
+> The images are **design previews** drawn by the app's own painting code over a sample screen. Real screenshots are impossible on purpose: the window excludes itself from screen capture so decoded secrets cannot be recorded (see [Security](#security)).
 
 ## Download
 
-Get `qr-reader-rs-<version>-windows-x64.exe` from [Releases](https://github.com/ppundsh/QR-Reader-RS/releases) – a single portable executable, no installer. Each release also contains:
+Get the single portable executable (no installer) from [Releases](https://github.com/ppundsh/QR-Reader-RS/releases).
 
-- `SHA256SUMS.txt` and **`SHA256SUMS.txt.asc`**: checksums signed by the maintainer's YubiKey (OpenPGP)
-- `qr-reader-rs-<version>-source.zip`: the corresponding source (GPL-3.0)
-- the CycloneDX SBOM, the third-party notices `THIRD-PARTY-LICENSES.txt` and a GitHub build provenance attestation
+The file is `qr-reader-rs-<version>-windows-x64-portable.exe`. Each release also contains:
+
+- `SHA256SUMS.txt`: SHA-256 of every asset
+- `SHA256SUMS.txt.sig`: minisign signature made by CI; the public key is `assets/updater.pub`
+- `SHA256SUMS.txt.asc`: signature of the maintainer's YubiKey (OpenPGP); the key fingerprint is `285277E73AC252D94DEC0E56411F3603EC032043`
+- `qr-reader-rs-<version>-source.zip`: the corresponding source (GPL-3.0), including `LICENSE` and `THIRD-PARTY-LICENSES.txt`
+- `qr-reader-rs-<version>-sbom.cdx.json`: CycloneDX SBOM
+
+The executable, the source, the SBOM and `SHA256SUMS.txt` have a GitHub build provenance attestation. Put the downloaded files in one folder and run there:
 
 ```powershell
+# 1. SHA256SUMS.txt was approved by the maintainer
 Invoke-WebRequest https://github.com/ppundsh.gpg -OutFile owner.gpg; gpg --import owner.gpg
-gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt                               # checksums approved by the maintainer
-Get-FileHash .\qr-reader-rs-<version>-windows-x64.exe -Algorithm SHA256         # compare with SHA256SUMS.txt
-gh attestation verify .\qr-reader-rs-<version>-windows-x64.exe -R ppundsh/QR-Reader-RS   # built by this repo's Actions
+gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+# 2. SHA256SUMS.txt was signed by CI (rsign: cargo install rsign2 --version 0.7.0 --locked)
+Invoke-WebRequest https://raw.githubusercontent.com/ppundsh/QR-Reader-RS/main/assets/updater.pub -OutFile updater.pub
+rsign verify -p updater.pub -x SHA256SUMS.txt.sig SHA256SUMS.txt
+# 3. the hash of the executable is the one in SHA256SUMS.txt
+Get-FileHash .\qr-reader-rs-<version>-windows-x64-portable.exe -Algorithm SHA256
+# 4. the executable was built by this repository's GitHub Actions
+gh attestation verify .\qr-reader-rs-<version>-windows-x64-portable.exe -R ppundsh/QR-Reader-RS
 ```
+
+v0.1.1 and earlier have other file names and no minisign signature; verify them with the steps on the release page of that version.
 
 The app is fully offline and has no auto-updater; check Releases for new versions.
 
@@ -43,15 +57,16 @@ The app is fully offline and has no auto-updater; check Releases for new version
 | Transparent scan area | A hole cut out of the window region – really see-through and click-through. A background thread decodes what is under it every ~160 ms (normal and inverted QR codes). |
 | Frosted window | The screen *behind* the window is captured (the window itself is excluded), downscaled, blurred and tinted, and drawn only outside the scan area. DWM Acrylic is not used because it ignores window regions and would frost the scan area too. Falls back to a solid background before Windows 10 2004. Follows the system light/dark theme. |
 | Copy all | Copy icon or `Ctrl+C` |
-| Copy secret only | Key icon (`Ctrl+Shift+C`), shown when the content has `secret=`: copies only the value between `secret=` and `&`. `%XX` is decoded; `?secret=` / `&secret=` win over e.g. `client_secret=`. |
+| Copy secret only | Key icon (`Ctrl+Shift+C`), shown when the content has `secret=`: copies only the value between `secret=` and `&`. `%XX` is decoded; `?secret=` / `&secret=` win over e.g. `client_secret=`. Not offered when the decoded value contains control characters or white space. |
 | Clear result | Trash icon or `Delete`; also wipes the clipboard if it still holds what was copied. |
-| OCR base64 | Scanner icon in the title bar: one offline text recognition pass (built-in Windows OCR) over the scan area, decoded as base64 as a whole (spaces and line breaks ignored). Easily confused characters (`0/O/o`, `1/l/I/i`, `5/S/s`, `8/B`, `2/Z/z`, `6/G`, `9/g/q`, `+/t`, `//l/I`) are swapped automatically, fewest substitutions first, up to 4096 variants or 1 s; `›` switches between several readable readings. |
-| Paste base64 | Paste icon in the title bar: reads the clipboard text once and decodes it as a whole (no character swapping), 16 KB max. |
-| Non-text results | Data that is not UTF-8 text (or contains control characters) is not shown, only its size and “unverified”; the disk icon saves it through the system “Save as” dialog, with no default name or extension. |
+| OCR base64 | Scanner icon in the title bar or `Ctrl+R`: one offline text recognition pass (built-in Windows OCR) over the scan area, decoded as base64 as a whole (spaces and line breaks ignored). Easily confused characters (`0/O/o`, `1/l/I/i`, `5/S/s`, `8/B`, `2/Z/z`, `6/G`, `9/g/q`, `+/t`, `//l/I`) are swapped automatically, fewest substitutions first, up to 4096 variants or 1 s; `›` or `Ctrl+N` switches between several readable readings. |
+| Paste base64 | Paste icon in the title bar or `Ctrl+V`: reads the clipboard text once and decodes it as a whole (no character swapping), 16 KB max. |
+| Non-text results | Data that is not UTF-8 text (or contains control characters) is not shown, only its size and “unverified”; the disk icon or `Ctrl+S` saves it through the system “Save as” dialog, with no default name or extension. |
 | Clipboard wipe | Cleared after 30 s – only if it still contains our content. |
 | Secret auto-clear | `otpauth://` or `secret=` content disappears from the screen and memory after 30 s; copying restarts the countdown in sync with the clipboard. |
-| Help & SBOM | `?` or `F1`. The scan area closes and the panel uses the whole window: usage notes, this project's license (full GPL-3.0 text), the full component list and all third-party license texts. The scrollbar can be dragged. |
-| Pin | Always on top by default; toggle with the pin button. |
+| Help & SBOM | `?` or `F1`. The scan area closes and the panel uses the whole window: usage notes, this project's license (GPL-3.0 notice with a link to the full text), the full component list and all third-party license texts. The scrollbar can be dragged. |
+| Pin | Always on top by default; toggle with the pin icon or `Ctrl+T`. |
+| Scrolling | Mouse wheel, scrollbar, or `↑` / `↓` (one line) and `PageUp` / `PageDown` (one page): the help while it is open, otherwise the result. |
 | Language | Follows the Windows display language: Traditional Chinese for any Chinese locale, English otherwise. |
 | Window size | Minimum 220 × 440 DIP; caption buttons and labels compact on narrow windows. |
 
@@ -65,20 +80,23 @@ The app is fully offline and has no auto-updater; check Releases for new version
 - `https://google.com@evil.com` style user-info spoofing (names the real host)
 - Decimal / hex / octal IPs, back-slashes, fake separators (`。` `∕`), `%`-encoded hosts, unusual ports, plain `http://`
 - Dangerous schemes: `javascript:`, `vbscript:`, `data:`, `file:`, UNC `\\server`, `ms-msdt:` and other `ms-*`, `search-ms:` …, including `java\tscript:` and full-width scheme names
-- URLs embedded in plain text are checked too
+- URLs embedded in plain text, contact cards, calendar events, SMS and other content are checked too; the parameters of SMS, e-mail, payment and similar URIs are %-decoded once first; a URL inside the path or parameters of another web URL is not checked separately
+- Chinese, Japanese or Korean text directly after a domain (such as `https://example.com，歡迎`) counts as plain text if no cut at any punctuation, or where such text meets Latin letters, gives another host that can exist. A dot followed by a Latin word (such as `。Welcome`) or by an existing CJK top-level domain (such as `。公司`) is reported as dangerous. After a CJK full stop (`。` or `｡`), `。公司地址` and a few common words (LINE, Wi-Fi, USB, OK, FAX, Thanks) count as text, and any other Latin word that starts a sentence after CJK text and runs into CJK text (such as `，歡迎。Email請洽客服`) is a caution that names the word. After any other dot, the same text (such as `.公司地址` or `.cc謝謝`) is reported as dangerous; a dot after Korean text is treated like a full stop if Hangul or a Latin word follows, except for the common words
+- A URL without a path, followed directly by text that contains “@” (such as an e-mail address or a social media account) without a space, is reported as dangerous because of the “@”: a browser takes everything before it as a user name
 
 **Injection and other attacks**
 
 - Nothing is ever opened or executed – the content is only displayed
-- Invisible characters, bidi overrides (U+202E, “Trojan Source”) and Unicode tag characters (“ASCII smuggling”, hidden text is revealed) are shown as `⟦U+XXXX⟧` and **removed when copying**
+- Invisible characters, bidi overrides (U+202E, “Trojan Source”), Unicode tag characters (“ASCII smuggling”, hidden text is revealed) and variation selectors that do not belong to an emoji are shown as `⟦U+XXXX⟧` and **removed when copying**
 - Content that looks like a shell command (`powershell`, `| iex`, `mshta`, `curl | sh` …) triggers a warning not to paste it into a terminal (ClickFix scams)
 - Clipboard data is marked to stay out of Win+V history, cloud clipboard and clipboard monitors; the wipe uses the clipboard sequence number so it never deletes something you copied later
 - Decoded strings are overwritten with zeros before being freed (clear, secret expiry, exit); the scanner thread keeps only a hash of the last code
+- Exception: the internal buffers of Windows OCR and of the QR decoder (`rqrr`) cannot be overwritten by this program
 - `WDA_EXCLUDEFROMCAPTURE`: screenshots, recordings and remote viewers cannot see the window
 - Pure-Rust decoder (`rqrr`) wrapped in `catch_unwind`; payload capped at 8 KB, display at 8 000 characters
 - base64: strict decoding (standard alphabet, canonical form only), input capped at 16 KB; character swapping is limited in count and time and keeps at most 64 text readings; decoded text goes through the same security analysis as QR content
-- The clipboard is read only when Paste is clicked, once, and never monitored; OCR text, clipboard text and decoded data are overwritten with zeros after use
-- DLL hijacking: `d2d1.dll` / `dwrite.dll` are loaded explicitly from System32; everything else is a KnownDLL; `SetDefaultDllDirectories(System32)`, current directory removed from the search path
+- The clipboard is read only on Paste, once, and never monitored; OCR text, clipboard text and decoded data are overwritten with zeros after use
+- DLL hijacking: imported DLLs are restricted to System32 by the linker option DependentLoadFlags `0x800`; `d2d1.dll` / `dwrite.dll` are loaded explicitly from System32; `SetDefaultDllDirectories(System32)`, current directory removed from the search path
 - Process mitigations: no remote / low-integrity images, prefer System32, legacy extension points (AppInit_DLLs …) disabled, terminate on heap corruption
 - Build: ASLR, high-entropy ASLR, DEP, Control Flow Guard (MSVC), static CRT
 - Fully offline: no networking code and no networking dependencies
@@ -88,7 +106,7 @@ The app is fully offline and has no auto-updater; check Releases for new version
 Double-click **`build.cmd`**. It runs `scripts\build-windows.ps1`, which:
 
 1. checks Rust and the MSVC Build Tools (switches to `stable-x86_64-pc-windows-msvc` for this build if the default toolchain is not MSVC)
-2. creates `.cargo\config.toml` from `cargo-config.toml` (Control Flow Guard, static CRT) if missing
+2. creates `.cargo\config.toml` from `cargo-config.toml` (Control Flow Guard, static CRT, DLLs from System32 only) if missing; stops with instructions if the existing file differs
 3. regenerates the SBOM from `cargo tree`: `sbom.tsv` (embedded in the exe, shown in the help panel) and `sbom.cdx.json` (CycloneDX 1.5 for vulnerability scanners), and collects the license files of every component linked into the exe (plus the Rust standard library) via `cargo metadata` into `THIRD-PARTY-LICENSES.txt` (also embedded) – files are only rewritten when they change
 4. runs `cargo deny check` (rules in `deny.toml`): RustSec advisories, a license allow-list compatible with GPL-3.0, no network/TLS crates, crates.io as the only source. Skipped with a hint when cargo-deny is not installed; CI always runs it and no release is built while it fails
 5. runs `cargo test` (including an SBOM ↔ `Cargo.lock` consistency check), then `cargo build --release`
@@ -105,24 +123,30 @@ Manual build: `cargo build --release` (needs the MSVC toolchain and Build Tools 
 
 ## Versioning & releases
 
-[Semantic Versioning](https://semver.org); `Cargo.toml` is the only place the version lives – `build.rs` fills it into the exe's version info and manifest (`app.rc` / `app.manifest` are templates). Same release standard as cbxshell-rs (signed tag → draft → YubiKey approval):
+[Semantic Versioning](https://semver.org). The version is defined in `Cargo.toml`; `build.rs` fills it into the exe's version info and manifest (`app.rc` / `app.manifest` are templates), and the copies in `Cargo.lock` and `sbom.cdx.json` are updated with it.
 
-1. **`release.cmd patch`** (bumps the last number; also `minor`, `major` or an explicit `0.2.0`; `-Force` overwrites an existing tag; refuses to run with uncommitted changes): sets the version in `Cargo.toml` / `Cargo.lock` → runs `build-windows.ps1` (SBOM, notices, tests, build; nothing is committed if it fails) → signed commit `chore(release): v0.2.0` and **YubiKey-signed tag** `v0.2.0` → push.
-2. [`.github/workflows/release.yml`](.github/workflows/release.yml) refuses tags not signed by a key in [`assets/release-approvers.pub`](assets/release-approvers.pub), checks the tag matches `Cargo.toml`, runs the same build script, verifies the committed SBOM/notices are current and creates a **draft** release (exe, source zip, `SHA256SUMS.txt`, SBOM, notices, provenance attestation). Users cannot see drafts.
-3. **`powershell -File scripts\approve-release.ps1 -Tag v0.2.0`** verifies the tag signature locally, downloads the draft and checks the exe's SHA-256; after you type `yes` it signs `SHA256SUMS.txt` with the YubiKey (uploads `SHA256SUMS.txt.asc`) and publishes the release.
+Release process:
 
-Project-specific values (repo, asset name, version location) live in `release.config.psd1`. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds, tests and runs clippy on every push to `main` and on pull requests.
+1. The maintainer pushes a public commit and a tag `vX.Y.Z`, both signed with the YubiKey.
+2. [`.github/workflows/release.yml`](.github/workflows/release.yml) runs four stages and creates a **draft** release, which users cannot see:
+   - **build**: checks that the tag is signed by a key in [`assets/release-approvers.pub`](assets/release-approvers.pub) and that the versions match; runs cargo-deny, the tests and the build; checks that the SBOM and notices are current and that the executable has its hardening flags. No key is available in this stage.
+   - **sign**: after the maintainer's approval on GitHub, signs `SHA256SUMS.txt` with minisign. The private key is used only here, and no project code runs in this stage.
+   - **attest**: creates the build provenance attestation.
+   - **publish**: verifies the signature with `assets/updater.pub`, then creates the draft.
+3. The maintainer verifies the signature, the SHA-256 values and the provenance of the draft locally, signs `SHA256SUMS.txt` with the YubiKey and publishes the release.
 
-## Signing (YubiKey OpenPGP)
+This process is used from v0.2.0 on.
 
-Same as cbxshell-rs: the existing GnuPG key on the YubiKey's OpenPGP card is used (no key is created or modified). One-time setup:
+The release settings are in `release.config.psd1`. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds, tests and runs clippy on every push to `main` and on pull requests.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1          # this repository only
-powershell -ExecutionPolicy Bypass -File scripts\setup-gpg-signing.ps1 -Global  # all repositories
-```
+## Signing
 
-It finds Gpg4win's `gpg.exe` and the key in the YubiKey's signature slot; signs every commit and tag (`gpg.format=openpgp`); enables `.githooks/pre-push` (refuses commits/tags not signed by this key; commits on `feature/`, `fix/` and `hotfix/` work branches are not checked, tags always are; `git push --no-verify` in an emergency); and makes a test signature. Consider `ykman openpgp keys set-touch sig on` so every signature needs a touch.
+| Key | Location | Purpose |
+|---|---|---|
+| OpenPGP (Ed25519) | the maintainer's YubiKey | public commits, `v*` tags, release approval (`SHA256SUMS.txt.asc`) |
+| minisign (Ed25519) | secret of the GitHub Environment `release` | CI signature of `SHA256SUMS.txt` (`SHA256SUMS.txt.sig`) |
+
+Commits on the public `main` and `v*` tags must be signed by a key in `assets/release-approvers.pub`; `.githooks/pre-push` checks this. Day-to-day commits are neither signed nor pushed. Requiring a touch for the YubiKey's signature slot is recommended: `ykman openpgp keys set-touch sig on`.
 
 ## Requirements
 
@@ -134,16 +158,16 @@ Windows 10 1809 or later. The frosted background and capture exclusion need Wind
 assets/app.ico        application icon
 app.rc                template: icon + version info (MinGW builds also embed the manifest here)
 app.manifest          template: Per-Monitor-V2 DPI, asInvoker
-release.cmd           release (scripts/release.ps1)
 .github/workflows/    CI and release
 sbom.tsv              component list (generated, embedded in the exe)
 sbom.cdx.json         CycloneDX SBOM (generated)
 deny.toml             cargo-deny rules (advisories, licenses, bans, sources)
 THIRD-PARTY-LICENSES.txt  third-party license texts (generated, embedded in the exe)
 licenses/rust-std/    Rust standard library license (input for the file above)
-.githooks/pre-push    refuses unsigned commits/tags (work-branch commits exempt)
+.githooks/            commit message format, secret scan, push rules
 assets/release-approvers.pub  YubiKey keys allowed to approve releases
-release.config.psd1   release settings (repo, asset name, version location)
+assets/updater.pub    minisign public key, verifies SHA256SUMS.txt.sig
+release.config.psd1   release settings (repo, asset names, version locations)
 src/analysis.rs       content security analysis (platform independent, unit tested)
 src/confusables.rs    look-alike character table
 src/punycode.rs       RFC 3492 decoder
@@ -152,15 +176,18 @@ src/b64.rs            base64 decoding, OCR confusable swapping, text check
 src/sbom.rs           SBOM parsing + consistency test
 src/i18n.rs           language selection (Traditional Chinese / English)
 src/win/mod.rs        window, Direct2D drawing, input
+src/win/status.rs     texts of the status row and notices
 src/win/capture.rs    scanner thread (captures behind the window: decoding + blurred background)
 src/win/clipboard.rs  clipboard (write, 30 s wipe, read on paste)
 src/win/ocr.rs        offline OCR (Windows.Media.Ocr)
 src/win/save.rs       save-as dialog
 src/win/hardening.rs  process hardening
 src/win/sys.rs        loading DLLs from System32
-scripts/              build, release, approval and YubiKey signing scripts; run-checks.ps1 is the dev-standards full check
+src/win/testing.rs    tests only: test setup without a visible window
+src/win/render_tests.rs  tests only: draws the README previews and review images of every state
+scripts/              build-windows.ps1: build; release-manifest.ps1: release assets and checksums; verify-exe.ps1: hardening check of the executable, tested by test-verify-exe.ps1; run-checks.ps1: full check
 .dev-standards.json   dev-standards project settings
-docs/                 README previews
+docs/                 README previews; docs/releases/ holds the release records
 ```
 
 ## License

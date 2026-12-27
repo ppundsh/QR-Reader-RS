@@ -1,8 +1,9 @@
 # Hardening for the MSVC build:
 #  - Control Flow Guard
 #  - static CRT (no vcruntime DLL to plant next to the exe)
+#  - imported DLLs are loaded from System32 only (LOAD_LIBRARY_SEARCH_SYSTEM32)
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static"]
+rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
 
 [target.aarch64-pc-windows-msvc]
-rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static"]
+rustflags = ["-C", "control-flow-guard", "-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
