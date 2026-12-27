@@ -135,7 +135,7 @@ v0.1.1 與更早的版本檔名不同，也沒有 minisign 簽章，請依該版
    - **publish**：以 `assets/updater.pub` 驗證簽章，通過後建立草稿。
 3. 維護者在本機驗證草稿的簽章、SHA-256 與建置來源證明，以 YubiKey 簽署 `SHA256SUMS.txt`，再公開發布。
 
-此流程從 v0.2.0 開始使用。
+此流程從 v0.2.1 開始使用。
 
 專案的發行設定在 `release.config.psd1`。[`.github/workflows/ci.yml`](.github/workflows/ci.yml)：推送到 `main` 與 PR 時自動建置、測試並執行 clippy。
 

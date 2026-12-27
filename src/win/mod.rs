@@ -3554,9 +3554,12 @@ mod window_tests {
         station::run(concat!(module_path!(), "::a_new_dpi_does_not_re_enter_the_app"), || {
             let live = Live::new();
             take_nested();
-            let suggested = RECT { left: 0, top: 0, right: 600, bottom: 960 };
+            // Windows limits a window to the screen plus its frame, so the size has to fit a small
+            // screen (1024x768) and still be above the minimum window at 144 DPI (330x660).
+            let suggested = RECT { left: 0, top: 0, right: 600, bottom: 700 };
+            assert_ne!(live.with(|a| a.client_px()), (600, 700), "the message would not resize the window");
             send(&live, WM_DPICHANGED, 144 << 16 | 144, &suggested as *const RECT as isize);
-            assert_eq!(live.with(|a| (a.dpi, a.client_px())), (144, (600, 960)));
+            assert_eq!(live.with(|a| (a.dpi, a.client_px())), (144, (600, 700)));
             assert!(!take_nested().contains(&WM_SIZE));
         });
     }

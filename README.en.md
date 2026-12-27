@@ -135,7 +135,7 @@ Release process:
    - **publish**: verifies the signature with `assets/updater.pub`, then creates the draft.
 3. The maintainer verifies the signature, the SHA-256 values and the provenance of the draft locally, signs `SHA256SUMS.txt` with the YubiKey and publishes the release.
 
-This process is used from v0.2.0 on.
+This process is used from v0.2.1 on.
 
 The release settings are in `release.config.psd1`. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) builds, tests and runs clippy on every push to `main` and on pull requests.
 
